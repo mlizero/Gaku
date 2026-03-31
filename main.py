@@ -1679,11 +1679,11 @@ class BarChart(QWidget):
 
 
 class SessionDetailDialog(QDialog):
-    """Affiche le détail d'une session (mots réussis / ratés)."""
+    """Affiche le détail d'une session (mots réussis / ratés) avec actions rapides."""
     def __init__(self, session_id: int, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Détail de la session")
-        self.setMinimumSize(600, 440); self.setModal(True)
+        self.setMinimumSize(700, 480); self.setModal(True)
         lay = QVBoxLayout(self); lay.setSpacing(10); lay.setContentsMargins(16,16,16,16)
 
         details = db.get_session_details(session_id)
@@ -1691,23 +1691,76 @@ class SessionDetailDialog(QDialog):
         ko  = [d for d in details if not d["correct"]]
 
         tab = QTabWidget()
-        for label, items, color in [
-            (f"✅ Réussis ({len(ok)})",   ok, GREEN),
-            (f"❌ Ratés ({len(ko)})",     ko, RED),
+        
+        for label, items, color, is_success in [
+            (f"✅ Réussis ({len(ok)})",  ok, GREEN, True),
+            (f"❌ Ratés ({len(ko)})",    ko, RED,   False),
         ]:
-            w = QTableWidget(len(items), 4)
-            w.setHorizontalHeaderLabels(["Kana","Kanji","Traduction","Famille"])
+            w = QTableWidget(len(items), 5)
+            w.setHorizontalHeaderLabels(["Kana","Kanji","Traduction","Famille", "Action rapide"])
             w.verticalHeader().setVisible(False)
-            w.horizontalHeader().setStretchLastSection(True)
+            
+            hh = w.horizontalHeader()
+            hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+
             w.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            w.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+
             for r, d in enumerate(items):
+                w.setRowHeight(r, 42) 
+                
                 for c, key in enumerate(["kana","kanji","traduction","famille"]):
-                    w.setItem(r,c,QTableWidgetItem(d.get(key,"")))
+                    w.setItem(r, c, QTableWidgetItem(str(d.get(key, ""))))
+                
+                # Récupération blindée de l'ID
+                wid = d.get("word_id")
+                
+                btn = QPushButton()
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                
+                if is_success:
+                    btn.setText("🎓 Maîtriser")
+                    btn.setStyleSheet(f"background:#113320; color:{GREEN}; font-weight:bold; border:1px solid {GREEN}; border-radius:6px; padding:4px 10px;")
+                    # Le *args empêche PyQt de casser le clic
+                    btn.clicked.connect(lambda *args, w_id=wid, b=btn: self._set_mastered(w_id, b))
+                else:
+                    btn.setText("⭐ À Focus")
+                    btn.setStyleSheet(f"background:#332a0d; color:{GOLD}; font-weight:bold; border:1px solid {GOLD}; border-radius:6px; padding:4px 10px;")
+                    btn.clicked.connect(lambda *args, w_id=wid, b=btn: self._set_focus(w_id, b))
+                    
+                cell_widget = QWidget()
+                cell_lay = QHBoxLayout(cell_widget)
+                cell_lay.setContentsMargins(4, 2, 4, 2)
+                cell_lay.addWidget(btn)
+                w.setCellWidget(r, 4, cell_widget)
+
             tab.addTab(w, label)
 
         lay.addWidget(tab)
         close_btn = accent_btn("Fermer"); close_btn.clicked.connect(self.accept)
         lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+    def _set_mastered(self, wid: int, btn: QPushButton):
+        if wid:
+            db.set_word_level(wid, 5) 
+            btn.setText("✓ Fait")
+            btn.setEnabled(False)
+            btn.setStyleSheet(f"background:#2a2a4a; color:{TEXT_DIM}; border-radius:6px; padding:4px 10px;")
+
+    def _set_focus(self, wid: int, btn: QPushButton):
+        if wid:
+            db.toggle_focus(wid)
+            btn.setText("✓ Focus actif")
+            btn.setEnabled(False)
+            btn.setStyleSheet(f"background:#2a2a4a; color:{TEXT_DIM}; border-radius:6px; padding:4px 10px;")
+
+    def _refresh_parent_stats(self):
+        if self.parent() and hasattr(self.parent(), "refresh"):
+            self.parent().refresh()
 
 
 class StatsWidget(QWidget):
@@ -1719,22 +1772,47 @@ class StatsWidget(QWidget):
         root.setContentsMargins(16,16,16,16); root.setSpacing(10)
         t = QLabel("📊  Statistiques"); t.setObjectName("title"); root.addWidget(t)
         root.addWidget(h_sep())
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
-        inner  = QWidget(); self.inner_lay = QVBoxLayout(inner); self.inner_lay.setSpacing(18)
-        scroll.setWidget(inner); root.addWidget(scroll)
+        
+        # Création des sous-onglets
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs)
+
+        # Onglet 1 : Vue d'ensemble
+        self.tab_overview = QWidget()
+        self.lay_overview = QVBoxLayout(self.tab_overview); self.lay_overview.setSpacing(20)
+        self.lay_overview.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        # Onglet 2 : Graphiques
+        self.tab_charts = QWidget()
+        self.lay_charts = QVBoxLayout(self.tab_charts); self.lay_charts.setSpacing(20)
+        self.lay_charts.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        # Onglet 3 : Historique
+        self.tab_history = QWidget()
+        self.lay_history = QVBoxLayout(self.tab_history); self.lay_history.setSpacing(10)
+
+        # Ajout des onglets à la vue
+        self.tabs.addTab(self.tab_overview, "  👁️ Vue d'ensemble  ")
+        self.tabs.addTab(self.tab_charts,   "  📈 Graphiques  ")
+        self.tabs.addTab(self.tab_history,  "  🕒 Historique  ")
+
         self.refresh()
 
     def refresh(self):
-        while self.inner_lay.count():
-            item = self.inner_lay.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
+        # Nettoyage des layouts avant de les remplir
+        for lay in [self.lay_overview, self.lay_charts, self.lay_history]:
+            while lay.count():
+                item = lay.takeAt(0)
+                if item.widget(): item.widget().deleteLater()
 
         stats = db.get_stats()
         total = stats["total"]; due = stats["due_today"]
         by_lvl= stats["by_level"]; by_fam = stats["by_famille"]
         sess  = stats["sessions"]; focus_c= stats["focus_count"]
 
-        # ── KPIs ──────────────────────────────────────────────────────────────
+        # ═════ ONGLET 1 : VUE D'ENSEMBLE ═════
+        
+        # ── KPIs
         mastered = sum(c for l,c in by_lvl if l==5)
         new_w    = sum(c for l,c in by_lvl if l==0)
         kpi_row  = QHBoxLayout()
@@ -1751,50 +1829,59 @@ class StatsWidget(QWidget):
             n_l = QLabel(label); n_l.setStyleSheet(f"font-size:12px; color:{TEXT_DIM};")
             n_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cl.addWidget(v_l); cl.addWidget(n_l); kpi_row.addWidget(c)
-        kw = QWidget(); kw.setLayout(kpi_row); self.inner_lay.addWidget(kw)
+        kw = QWidget(); kw.setLayout(kpi_row); self.lay_overview.addWidget(kw)
 
-        # ── Progression globale ────────────────────────────────────────────────
+        # ── Progression globale
         pct = round(mastered/total*100) if total else 0
         pl  = QLabel(f"Progression globale  —  {mastered}/{total}  ({pct}%)")
-        pl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;"); self.inner_lay.addWidget(pl)
+        pl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;"); self.lay_overview.addWidget(pl)
         prog = QProgressBar(); prog.setRange(0,total or 1); prog.setValue(mastered)
-        prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22); self.inner_lay.addWidget(prog)
+        prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22); self.lay_overview.addWidget(prog)
 
-        # ── Heatmap activité ──────────────────────────────────────────────────
+        # ── Heatmap activité
         hl = QLabel("Activité (8 dernières semaines)")
-        hl.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(hl)
-        hm = ActivityHeatmap(); hm.setFixedHeight(100)
-        hm.set_data(db.get_activity_log(56)); self.inner_lay.addWidget(hm)
+        hl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_overview.addWidget(hl)
+        hm = ActivityHeatmap(); hm.setFixedHeight(120)
+        hm.set_data(db.get_activity_log(56)); self.lay_overview.addWidget(hm)
+        
+        self.lay_overview.addStretch()
 
-        # ── Graphique niveaux ─────────────────────────────────────────────────
+        # ═════ ONGLET 2 : GRAPHIQUES ═════
+        
         ll = QLabel("Distribution par niveau SRS")
-        ll.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(ll)
+        ll.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_charts.addWidget(ll)
         lvl_d = {l:0 for l in range(6)}
         for l,c in by_lvl: lvl_d[l] = c
-        self.inner_lay.addWidget(
-            BarChart([(db.LEVEL_NAMES[l],lvl_d[l]) for l in range(6)], LEVEL_COLORS)
-        )
+        self.lay_charts.addWidget(BarChart([(db.LEVEL_NAMES[l],lvl_d[l]) for l in range(6)], LEVEL_COLORS))
 
-        # ── Graphique familles ────────────────────────────────────────────────
         if by_fam:
             fl = QLabel("Top familles")
-            fl.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(fl)
-            self.inner_lay.addWidget(
+            fl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_charts.addWidget(fl)
+            self.lay_charts.addWidget(
                 BarChart([(f,c) for f,c in by_fam],
                          [ACCENT,ORANGE,GOLD,GREEN,ACCENT2,"#9c27b0","#ff5722","#795548","#607d8b",ACCENT])
             )
+        self.lay_charts.addStretch()
 
-        # ── Sessions récentes ─────────────────────────────────────────────────
+        # ═════ ONGLET 3 : HISTORIQUE ═════
+        
+        sl = QLabel("Sessions récentes (Double-cliquez sur une ligne pour voir le détail)")
+        sl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_history.addWidget(sl)
+
         if sess:
-            sl = QLabel("Sessions récentes (cliquez pour voir le détail)")
-            sl.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(sl)
             tbl = QTableWidget(len(sess), 5)
             tbl.setHorizontalHeaderLabels(["Date","Mode","Filtre","Questions","Score"])
             tbl.verticalHeader().setVisible(False)
-            tbl.horizontalHeader().setStretchLastSection(True)
             tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            tbl.setMaximumHeight(200)
             tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            
+            # Ajustement propre des colonnes
+            hh = tbl.horizontalHeader()
+            hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents) # Date
+            hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents) # Mode
+            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)          # Filtre (prend l'espace restant)
+            hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents) # Questions
+            hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents) # Score
 
             for r,s in enumerate(sess):
                 tbl.setRowHeight(r, 36)
@@ -1810,12 +1897,16 @@ class StatsWidget(QWidget):
                 if sid:
                     dlg = SessionDetailDialog(sid, self)
                     dlg.exec()
+                    QTimer.singleShot(50, self.refresh)
 
             tbl.cellDoubleClicked.connect(_show_detail)
-            self.inner_lay.addWidget(tbl)
-
-        self.inner_lay.addStretch()
-
+            self.lay_history.addWidget(tbl)
+        else:
+            empty = QLabel("Aucune session récente enregistrée.")
+            empty.setStyleSheet(f"color:{TEXT_DIM}; font-style:italic;")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lay_history.addWidget(empty)
+            self.lay_history.addStretch()
 
 
 # ══════════════════════════════════════════════════════════════════════════════

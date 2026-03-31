@@ -404,7 +404,7 @@ def get_session_details(session_id: int) -> list[dict]:
     """Retourne les détails d'une session : chaque mot avec son résultat."""
     with get_connection() as conn:
         rows = conn.execute(
-            """SELECT w.kana, w.kanji, w.traduction, w.famille, sd.correct
+            """SELECT sd.word_id, w.kana, w.kanji, w.traduction, w.famille, sd.correct
                FROM session_details sd
                JOIN words w ON w.id = sd.word_id
                WHERE sd.session_id = ?
@@ -412,7 +412,6 @@ def get_session_details(session_id: int) -> list[dict]:
             (session_id,),
         ).fetchall()
         return [dict(r) for r in rows]
-
 
 # ═══ Pause / Reprise ═══════════════════════════════════════════════════════════
 
