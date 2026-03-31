@@ -1687,6 +1687,7 @@ class KanjiWidget(QWidget):
         self._api_thread= None
         self._tts       = None
         self._build()
+        QTimer.singleShot(100, self._load_level)
 
     def _build(self):
         root = QVBoxLayout(self)
