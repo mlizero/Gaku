@@ -666,6 +666,16 @@ class QuizSessionWidget(QWidget):
         top = QHBoxLayout()
         self.btn_quit = QPushButton("✕ Quitter")
         self.btn_quit.setFixedWidth(110)
+        self.btn_quit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_quit.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {ACCENT};
+                border: 2px solid #3a0d0d; border-radius: 8px; font-weight: bold;
+            }}
+            QPushButton:hover {{
+                background: {ACCENT}; color: #fff; border: 2px solid {ACCENT};
+            }}
+        """)
         self.btn_quit.clicked.connect(self._end)
         top.addWidget(self.btn_quit)
 
@@ -1190,6 +1200,16 @@ class KanaQuizSession(QWidget):
         top = QHBoxLayout()
         self.btn_quit = QPushButton("✕ Quitter")
         self.btn_quit.setFixedWidth(110)
+        self.btn_quit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_quit.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {ACCENT};
+                border: 2px solid #3a0d0d; border-radius: 8px; font-weight: bold;
+            }}
+            QPushButton:hover {{
+                background: {ACCENT}; color: #fff; border: 2px solid {ACCENT};
+            }}
+        """)
         self.btn_quit.clicked.connect(self.session_done)
         top.addWidget(self.btn_quit)
 
@@ -1694,12 +1714,30 @@ class KanjiWidget(QWidget):
 
         # Navigation
         nav = QHBoxLayout()
+        nav_style = f"""
+            QPushButton {{
+                background: transparent; color: {TEXT};
+                border: 2px solid {BG4}; border-radius: 8px; font-weight: bold;
+            }}
+            QPushButton:hover {{
+                background: {BG4}; border: 2px solid {ACCENT2};
+            }}
+            QPushButton:disabled {{
+                border: 2px solid #1a1a38; color: {TEXT_DIM};
+            }}
+        """
+
         self.btn_prev = QPushButton("← Précédent"); self.btn_prev.setEnabled(False)
+        self.btn_prev.setStyleSheet(nav_style)
         self.btn_prev.clicked.connect(self._prev)
+        
         self.idx_lbl  = QLabel("—"); self.idx_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.idx_lbl.setStyleSheet(f"color:{TEXT_DIM};")
+        
         self.btn_next = QPushButton("Suivant →"); self.btn_next.setEnabled(False)
+        self.btn_next.setStyleSheet(nav_style)
         self.btn_next.clicked.connect(self._next_k)
+        
         nav.addWidget(self.btn_prev); nav.addStretch()
         nav.addWidget(self.idx_lbl); nav.addStretch()
         nav.addWidget(self.btn_next)
@@ -2402,7 +2440,7 @@ class StatsWidget(QWidget):
 
         btn_reset = QPushButton("🗑️ Tout effacer")
         btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset.setStyleSheet(f"background:{RED}33; color:{RED}; font-weight:bold; border:1px solid {RED}; border-radius:6px; padding:6px 12px;")
+        btn_reset.setStyleSheet(f"background:{ACCENT}; color:{TEXT}; font-weight:bold; border:1px solid {ACCENT}; border-radius:6px; padding:6px 12px;")
         btn_reset.clicked.connect(self._clear_all_history)
         header_row.addWidget(btn_reset)
 
