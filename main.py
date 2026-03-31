@@ -543,16 +543,23 @@ class QuizConfigWidget(QWidget):
 
         t = QLabel("🎯  Nouvelle Session de Quiz")
         t.setObjectName("title"); t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # On force une police plus grande pour le titre (28px)
+        t.setStyleSheet(f"font-size:28px; font-weight:bold; color:{ACCENT}; background:transparent;")
         root.addWidget(t); root.addWidget(h_sep())
 
         card = card_frame()
-        cl   = QGridLayout(card); cl.setSpacing(14); cl.setContentsMargins(30,30,30,30)
+        # On augmente un peu l'espacement de la grille (18 au lieu de 14) pour laisser respirer le gros texte
+        cl   = QGridLayout(card); cl.setSpacing(18); cl.setContentsMargins(40,40,40,40)
 
         def row(label, widget, r):
-            lb = QLabel(label); lb.setStyleSheet(f"color:{TEXT_DIM};")
+            lb = QLabel(label)
+            # Labels plus gros et en gras (16px)
+            lb.setStyleSheet(f"color:{TEXT_DIM}; font-size:16px; font-weight:bold;")
+            # Menus déroulants et champs plus gros (16px) avec plus de padding
+            widget.setStyleSheet("font-size:16px; padding:10px;")
             cl.addWidget(lb, r, 0); cl.addWidget(widget, r, 1)
 
-        self.famille_cb = QComboBox(); self.famille_cb.setMinimumWidth(240)
+        self.famille_cb = QComboBox(); self.famille_cb.setMinimumWidth(260) # Légèrement élargi
         self.mode_cb    = QComboBox()
         self.mode_cb.addItems(["🧠 Smart SRS","🎲 Aléatoire","💀 Mort Subite"])
         self.size_sp    = QSpinBox()
@@ -563,7 +570,10 @@ class QuizConfigWidget(QWidget):
                                "🔀  Aléatoire (Mixte)"])
         self.input_cb   = QComboBox()
         self.input_cb.addItems(["✅  QCM (4 choix)","✏️  Écriture libre"])
+        
         self.focus_chk  = QCheckBox("Réviser uniquement les mots ⭐ Focus")
+        # Case à cocher plus grande (16px)
+        self.focus_chk.setStyleSheet("font-size:16px; font-weight:bold;")
 
         row("Famille / Type :", self.famille_cb, 0)
         row("Mode :",            self.mode_cb,   1)
@@ -573,15 +583,26 @@ class QuizConfigWidget(QWidget):
         cl.addWidget(self.focus_chk, 5, 0, 1, 2)
         root.addWidget(card)
         
-
-        btn = accent_btn("▶   Démarrer")
+        # Bouton Démarrer personnalisé beaucoup plus gros (20px)
+        btn = QPushButton("▶   Démarrer")
+        btn.setFixedHeight(54)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setStyleSheet(f"""
+            QPushButton {{
+                background:{ACCENT}; color:#fff; font-size:20px; font-weight:bold;
+                padding:10px 40px; border-radius:12px; border:none;
+            }}
+            QPushButton:hover {{ background:{ACCENT}cc; }}
+        """)
         btn.clicked.connect(self._emit)
         root.addWidget(btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.info_lbl = QLabel("")
-        self.info_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
+        # Texte d'information de la base de données agrandi (15px)
+        self.info_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:15px;")
         self.info_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.info_lbl)
+        
         self._update_info()
         self.refresh_familles()
 
