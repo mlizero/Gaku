@@ -1597,59 +1597,89 @@ class CardsWidget(QWidget):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class ActivityHeatmap(QWidget):
-    """Heatmap d'activité façon GitHub (7 colonnes = jours, N lignes = semaines)."""
-
+    """Heatmap d'activité façon GitHub (Horizontale : Jours en Y, Semaines en X)."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.activity: dict[str,int] = {}
-        self.setMinimumHeight(120)
+        self.setMinimumHeight(160) # Hauteur fixe parfaite pour 7 jours + les mois
 
     def set_data(self, activity: dict[str,int]):
-        self.activity = activity; self.update()
+        self.activity = activity
+        self.update()
 
     def paintEvent(self, event):
-        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h  = self.width(), self.height()
-        cols  = 8   # weeks shown
-        rows  = 7
-        pad   = 4
-        cell  = min((w - 60) // cols, (h - 20) // rows) - pad
-
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        
+        # Réglages visuels
+        cell = 14  # Taille d'un petit carré
+        pad = 4    # Espace entre les carrés
+        left_margin = 35
+        top_margin = 25
+        
+        # On calcule combien de semaines on peut faire rentrer dans la largeur !
+        # (Maximum 52 semaines = 1 an)
+        cols = min(52, (w - left_margin - 10) // (cell + pad))
+        rows = 7
+        
         today = datetime.now().date()
-        # align to Sunday
-        start = today - timedelta(days=today.weekday()+1 + (cols-1)*7)
+        # On recule dans le temps en s'alignant sur le lundi
+        start = today - timedelta(days=today.weekday() + (cols-1)*7)
         max_v = max(self.activity.values(), default=1)
 
-        p.setFont(QFont("Arial",9))
+        p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        
+        # 1. Dessin des labels des jours (Lundi, Mercredi, Vendredi) à gauche
+        days_abbr = {0: "Lun",1: "Mar", 2: "Mer", 3: "Jeu", 4: "Ven", 5: "Sam", 6: "Dim"}
+        p.setPen(QPen(QColor(TEXT_DIM)))
+        for r, text in days_abbr.items():
+            y = top_margin + r*(cell+pad) + cell - 2
+            p.drawText(QRect(0, y-12, left_margin-8, 14), Qt.AlignmentFlag.AlignRight, text)
+
+        last_month = -1
+        mois_noms = ["", "Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Aoû", "Sep", "Oct", "Nov", "Déc"]
+        
+        # 2. Dessin de la grille
         for c in range(cols):
             for r in range(rows):
                 date = start + timedelta(days=c*7+r)
-                val  = self.activity.get(date.strftime("%Y-%m-%d"), 0)
-                x    = 50 + c*(cell+pad)
-                y    = 10 + r*(cell+pad)
+                
+                # Si la date est dans le futur (ex: le dimanche de la semaine en cours), on ignore
                 if date > today:
-                    p.setBrush(QBrush(QColor("#1a1a2e")))
-                elif val == 0:
+                    continue
+                    
+                val = self.activity.get(date.strftime("%Y-%m-%d"), 0)
+                x = left_margin + c*(cell+pad)
+                y = top_margin + r*(cell+pad)
+                
+                # Écrire le mois au-dessus de la première semaine du mois
+                if r == 0 and date.month != last_month:
+                    p.setPen(QPen(QColor(TEXT_DIM)))
+                    p.drawText(QRect(x, 0, 40, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, mois_noms[date.month])
+                    last_month = date.month
+                
+                # Couleur de la case (Noir vide ou Dégradé Vert)
+                if val == 0:
                     p.setBrush(QBrush(QColor("#1e1e3a")))
+                    p.setPen(Qt.PenStyle.NoPen)
                 else:
                     intensity = min(val/max(max_v,1), 1.0)
-                    r2 = int(67 + intensity*(0x43-67))
-                    g2 = int(201 + intensity*(0xc9-201)) if intensity > 0 else 67
-                    b2 = int(110 + intensity*(0x6e-110))
-                    p.setBrush(QBrush(QColor(r2,g2,b2)))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawRoundedRect(x, y, cell, cell, 2, 2)
+                    # Dégradé vert style GitHub 
+                    r_col = int(22 + intensity*(57 - 22))  
+                    g_col = int(40 + intensity*(211 - 40)) 
+                    b_col = int(34 + intensity*(83 - 34))
+                    p.setBrush(QBrush(QColor(r_col, g_col, b_col)))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    
+                p.drawRoundedRect(x, y, cell, cell, 3, 3)
+                
+                # Encadrement rouge pour repérer facilement le jour J
                 if date == today:
                     p.setPen(QPen(QColor(ACCENT), 1.5))
                     p.setBrush(Qt.BrushStyle.NoBrush)
-                    p.drawRoundedRect(x,y,cell,cell,2,2)
+                    p.drawRoundedRect(x, y, cell, cell, 3, 3)
 
-        # Jours labels
-        days_abbr = ["Lu","Ma","Me","Je","Ve","Sa","Di"]
-        p.setPen(QPen(QColor(TEXT_DIM))); p.setFont(QFont("Arial",8))
-        for r in range(7):
-            y = 10 + r*(cell+pad) + cell//2 + 4
-            p.drawText(QRect(0, y-10, 46, 20), Qt.AlignmentFlag.AlignRight, days_abbr[r])
         p.end()
 
 
@@ -1842,10 +1872,15 @@ class StatsWidget(QWidget):
         prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22); self.lay_overview.addWidget(prog)
 
         # ── Heatmap activité
-        hl = QLabel("Activité (8 dernières semaines)")
+        hl = QLabel("🟩 Frise d'activité (Style GitHub)")
         hl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_overview.addWidget(hl)
-        hm = ActivityHeatmap(); hm.setFixedHeight(120)
-        hm.set_data(db.get_activity_log(56)); self.lay_overview.addWidget(hm)
+        hm = ActivityHeatmap()
+        
+        # On demande 365 jours de données à la base ! (Au lieu de 40 ou 56)
+        hm.set_data(db.get_activity_log(365)) 
+        
+        self.lay_overview.addWidget(hm)
+        self.lay_overview.addStretch()
         
         self.lay_overview.addStretch()
 
