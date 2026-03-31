@@ -481,7 +481,7 @@ def get_stats() -> dict:
             "SELECT famille, COUNT(*) c FROM words GROUP BY famille ORDER BY c DESC LIMIT 10"
         ).fetchall()
         sessions  = conn.execute(
-            "SELECT * FROM sessions WHERE date_fin IS NOT NULL ORDER BY date_debut DESC LIMIT 20"
+            "SELECT * FROM sessions WHERE date_fin IS NOT NULL ORDER BY date_debut DESC LIMIT 50"
         ).fetchall()
         due_today = conn.execute(
             "SELECT COUNT(*) FROM words WHERE date_prochaine_revision <= datetime('now')"
@@ -495,3 +495,19 @@ def get_stats() -> dict:
         "by_famille": [(r["famille"], r["c"]) for r in by_famille],
         "sessions":   [dict(r) for r in sessions],
     }
+
+def delete_session(session_id: int):
+    """Supprime une session spécifique et tous ses détails."""
+    conn = get_connection() 
+    c = conn.cursor()
+    c.execute("DELETE FROM session_details WHERE session_id = ?", (session_id,))
+    c.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+    conn.commit()
+
+def clear_all_sessions():
+    """Supprime l'intégralité de l'historique des sessions."""
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("DELETE FROM session_details")
+    c.execute("DELETE FROM sessions")
+    conn.commit()

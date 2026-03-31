@@ -2393,26 +2393,43 @@ class StatsWidget(QWidget):
 
         # ═════ ONGLET 3 : HISTORIQUE ═════
         
-        sl = QLabel("Sessions récentes (Double-cliquez sur une ligne pour voir le détail)")
-        sl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_history.addWidget(sl)
+        # --- En-tête avec titre et bouton Reset ---
+        header_row = QHBoxLayout()
+        sl = QLabel("Sessions récentes (Double-cliquez pour voir le détail)")
+        sl.setStyleSheet("font-size:15px; font-weight:bold;")
+        header_row.addWidget(sl)
+        header_row.addStretch()
+
+        btn_reset = QPushButton("🗑️ Tout effacer")
+        btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_reset.setStyleSheet(f"background:{RED}33; color:{RED}; font-weight:bold; border:1px solid {RED}; border-radius:6px; padding:6px 12px;")
+        btn_reset.clicked.connect(self._clear_all_history)
+        header_row.addWidget(btn_reset)
+
+        hw = QWidget(); hw.setLayout(header_row)
+        self.lay_history.addWidget(hw)
 
         if sess:
-            tbl = QTableWidget(len(sess), 5)
-            tbl.setHorizontalHeaderLabels(["Date","Mode","Filtre","Questions","Score"])
+            tbl = QTableWidget(len(sess), 6) # <--- On passe à 6 colonnes
+            tbl.setHorizontalHeaderLabels(["Date","Mode","Filtre","Questions","Score", "Action"])
             tbl.verticalHeader().setVisible(False)
             tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            tbl.setAlternatingRowColors(True)
             
             # Ajustement propre des colonnes
             hh = tbl.horizontalHeader()
             hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents) # Date
             hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents) # Mode
-            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)          # Filtre (prend l'espace restant)
+            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)          # Filtre
             hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents) # Questions
             hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents) # Score
+            hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents) # Action
 
             for r,s in enumerate(sess):
-                tbl.setRowHeight(r, 36)
+                # 1. On augmente la hauteur de la ligne (de 36 à 44)
+                tbl.setRowHeight(r, 44) 
+                
                 date_s = s.get("date_debut","")[:16]
                 total_q= s.get("total_questions",0); total_c=s.get("total_correct",0)
                 pct_s  = f"{round(total_c/total_q*100)}%" if total_q else "—"
@@ -2420,7 +2437,27 @@ class StatsWidget(QWidget):
                                        str(total_q), f"{total_c}/{total_q} ({pct_s})"]):
                     tbl.setItem(r,c,QTableWidgetItem(v))
 
+                # --- Bouton Supprimer Ligne ---
+                del_btn = QPushButton("✕")
+                # 2. On rend le bouton un poil plus grand pour cliquer facilement
+                del_btn.setFixedSize(32, 32) 
+                del_btn.setToolTip("Supprimer cette session")
+                del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                # 3. On ajuste la police et le design du bouton
+                del_btn.setStyleSheet(f"background:#3a0d0d; color:{RED}; font-size:16px; font-weight:bold; border-radius:8px; padding:0;")
+                
+                sid = s.get("id")
+                del_btn.clicked.connect(lambda *args, s_id=sid: self._delete_session(s_id))
+                
+                aw = QWidget()
+                al = QHBoxLayout(aw)
+                # 4. On met les marges à 0 pour que le layout n'écrase pas le bouton !
+                al.setContentsMargins(0, 0, 0, 0) 
+                al.addWidget(del_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+                tbl.setCellWidget(r, 5, aw)
+
             def _show_detail(row, col, sess=sess):
+                if col == 5: return # Ne pas ouvrir le détail si on clique sur la croix !
                 sid = sess[row].get("id")
                 if sid:
                     dlg = SessionDetailDialog(sid, self)
@@ -2435,6 +2472,19 @@ class StatsWidget(QWidget):
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.lay_history.addWidget(empty)
             self.lay_history.addStretch()
+
+    def _delete_session(self, session_id):
+        if QMessageBox.question(self, "Supprimer", "Supprimer cette session de l'historique ?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            db.delete_session(session_id)
+            self.refresh()
+
+    def _clear_all_history(self):
+        if QMessageBox.question(self, "Tout effacer", 
+                                "Êtes-vous sûr de vouloir supprimer TOUT l'historique des sessions ?\nCette action est irréversible.",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            db.clear_all_sessions()
+            self.refresh()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
