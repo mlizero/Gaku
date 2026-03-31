@@ -1,139 +1,263 @@
 """
-main.py — Application Japonais Flashcard & Quiz Intelligent
-Stack  : Python 3.10+ | PyQt6 | SQLite
-Lancer : python main.py
+main.py — Japonais Flashcard V2
+Stack : Python 3.10+ | PyQt6 | SQLite | pygame
 """
-
-import os
-import sys
-import random
+import os, sys, io, struct, math, json, random
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
+from urllib import request as urllib_request
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QSettings
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QIcon
+from PyQt6.QtCore  import (Qt, QThread, pyqtSignal, QTimer,
+                            QPropertyAnimation, QEasingCurve, QSettings,
+                            QPoint, QRect)
+from PyQt6.QtGui   import (QColor, QFont, QPainter, QPen, QBrush,
+                            QLinearGradient, QIcon, QPixmap)
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QGridLayout, QFormLayout, QLabel, QPushButton, QComboBox, QSpinBox, QLineEdit,
-    QTableWidget, QTableWidgetItem, QTabWidget, QProgressBar,
-    QFileDialog, QMessageBox, QStackedWidget, QFrame, QScrollArea,
-    QHeaderView, QSizePolicy, QAbstractItemView, QDialog, QDialogButtonBox,
+    QGridLayout, QFormLayout, QLabel, QPushButton, QComboBox, QSpinBox,
+    QLineEdit, QCheckBox, QTextEdit, QTableWidget, QTableWidgetItem,
+    QTabWidget, QProgressBar, QFileDialog, QMessageBox, QStackedWidget,
+    QFrame, QScrollArea, QHeaderView, QSizePolicy, QAbstractItemView,
+    QDialog, QDialogButtonBox, QSlider, QGroupBox,
 )
 
 import database as db
+import kana_data as kd
 
 # ══════════════════════════════════════════════════════════════════════════════
-# CONSTANTES & STYLES
+# PALETTE & STYLES
 # ══════════════════════════════════════════════════════════════════════════════
+BG       = "#0d0d1a"
+BG2      = "#13132b"
+BG3      = "#1a1a3e"
+BG4      = "#0f2a4a"
+ACCENT   = "#e94560"
+ACCENT2  = "#00b4d8"
+TEXT     = "#e8e8f0"
+TEXT_DIM = "#6c6c8a"
+GREEN    = "#43c96e"
+RED      = "#f44336"
+ORANGE   = "#ff9800"
+GOLD     = "#ffd700"
 
-BG         = "#1a1a2e"
-BG2        = "#16213e"
-BG3        = "#0f3460"
-ACCENT     = "#e94560"
-ACCENT2    = "#1a6b5a"
-TEXT       = "#e0e0e0"
-TEXT_DIM   = "#808090"
-GREEN      = "#4caf50"
-RED        = "#f44336"
-ORANGE     = "#ff9800"
-
-LEVEL_COLORS = ["#e94560", "#ff6b35", "#ffd700", "#9ccc65", "#4caf50", "#00bcd4"]
+LEVEL_COLORS = ["#e94560","#ff6b35","#ffd700","#9ccc65","#43c96e","#00b4d8"]
 
 APP_STYLE = f"""
-QMainWindow, QDialog {{ background-color: {BG}; color: {TEXT}; }}
-QWidget {{ background-color: {BG}; color: {TEXT}; font-family: 'Segoe UI', 'Noto Sans', Arial; font-size: 14px; }}
-QTabWidget::pane {{ border: 1px solid #3d3d5c; border-radius: 8px; margin-top: -1px; }}
-QTabBar::tab {{ background: {BG2}; color: {TEXT_DIM}; padding: 10px 22px; border-radius: 6px 6px 0 0; margin-right: 2px; }}
-QTabBar::tab:selected {{ background: {BG3}; color: {ACCENT}; font-weight: bold; }}
-QTabBar::tab:hover {{ color: {TEXT}; }}
+
+QMainWindow, QDialog {{ background:{BG}; color:{TEXT}; }}
+QWidget {{ background:{BG}; color:{TEXT}; font-family:'Segoe UI','Noto Sans JP',Arial; font-size:14px; }}
+
+QTabWidget::pane {{ border:1px solid #2a2a4a; border-radius:10px; margin-top:-1px; }}
+QTabBar::tab {{ background:{BG2}; color:{TEXT_DIM}; padding:11px 20px; border-radius:8px 8px 0 0; margin-right:2px; font-size:13px; }}
+QTabBar::tab:selected {{ background:{BG3}; color:{ACCENT}; font-weight:bold; border-bottom:2px solid {ACCENT}; }}
+QTabBar::tab:hover:!selected {{ color:{TEXT}; background:#1a1a32; }}
+
 QPushButton {{
-    background-color: {BG3}; color: {TEXT}; border: none;
-    padding: 9px 18px; border-radius: 7px; font-size: 14px;
+    background:{BG3}; color:{TEXT}; border:none;
+    padding:9px 18px; border-radius:8px; font-size:14px;
 }}
-QPushButton:hover {{ background-color: #1a4a80; }}
-QPushButton:pressed {{ background-color: {ACCENT}; }}
-QPushButton:disabled {{ background-color: #2a2a3e; color: {TEXT_DIM}; }}
-QLineEdit, QComboBox, QSpinBox {{
-    background-color: {BG2}; border: 1px solid #3d3d5c;
-    border-radius: 7px; padding: 8px 10px; color: {TEXT};
+QPushButton:hover {{ background:{BG4}; }}
+QPushButton:pressed {{ background:{ACCENT}; color:#fff; }}
+QPushButton:disabled {{ background:#1a1a2e; color:{TEXT_DIM}; }}
+
+QLineEdit, QComboBox, QSpinBox, QTextEdit {{
+    background:{BG2}; border:1px solid #2a2a4a;
+    border-radius:8px; padding:8px 10px; color:{TEXT}; font-size:14px;
 }}
-QComboBox::drop-down {{ border: none; width: 24px; }}
-QComboBox::down-arrow {{ border: none; }}
+QLineEdit:focus, QComboBox:focus {{ border-color:{ACCENT2}; }}
+QComboBox::drop-down {{ border:none; width:26px; }}
+QComboBox::down-arrow {{ border:none; }}
 QComboBox QAbstractItemView {{
-    background-color: {BG2}; border: 1px solid #3d3d5c;
-    selection-background-color: {BG3}; color: {TEXT};
+    background:{BG2}; border:1px solid #2a2a4a;
+    selection-background-color:{BG3}; color:{TEXT}; outline:0;
 }}
+
 QTableWidget {{
-    background-color: {BG2}; border: 1px solid #3d3d5c;
-    border-radius: 6px; gridline-color: #2a2a4e;
-    selection-background-color: {BG3};
+    background:{BG2}; border:1px solid #2a2a4a; border-radius:8px;
+    gridline-color:#1e1e3a; selection-background-color:{BG3};
+    alternate-background-color:#111127;
 }}
-QTableWidget::item {{ padding: 6px; }}
+QTableWidget::item {{ padding:7px; }}
 QHeaderView::section {{
-    background-color: {BG3}; color: {TEXT}; padding: 8px;
-    border: none; font-weight: bold;
+    background:{BG3}; color:{TEXT}; padding:9px;
+    border:none; font-weight:bold; font-size:13px;
 }}
-QScrollBar:vertical {{ background: {BG2}; width: 8px; border-radius: 4px; }}
-QScrollBar::handle:vertical {{ background: #3d3d5c; border-radius: 4px; min-height: 20px; }}
+QScrollBar:vertical {{ background:{BG2}; width:7px; border-radius:4px; margin:0; }}
+QScrollBar::handle:vertical {{ background:#2a2a4a; border-radius:4px; min-height:24px; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+QScrollBar:horizontal {{ background:{BG2}; height:7px; border-radius:4px; }}
+QScrollBar::handle:horizontal {{ background:#2a2a4a; border-radius:4px; }}
 QProgressBar {{
-    background-color: {BG2}; border: 1px solid #3d3d5c;
-    border-radius: 5px; text-align: center; color: {TEXT};
+    background:{BG2}; border:1px solid #2a2a4a; border-radius:6px;
+    text-align:center; color:{TEXT}; font-size:12px;
 }}
-QProgressBar::chunk {{ background-color: {ACCENT}; border-radius: 5px; }}
+QProgressBar::chunk {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {ACCENT},stop:1 {ACCENT2}); border-radius:6px; }}
+QSlider::groove:horizontal {{ height:6px; background:#2a2a4a; border-radius:3px; }}
+QSlider::handle:horizontal {{
+    background:{ACCENT}; border:none; width:16px; height:16px;
+    margin:-5px 0; border-radius:8px;
+}}
+QSlider::sub-page:horizontal {{ background:{ACCENT}; border-radius:3px; }}
+QCheckBox {{ spacing:8px; }}
+QCheckBox::indicator {{ width:18px; height:18px; border-radius:5px; border:2px solid #2a2a4a; background:{BG2}; }}
+QCheckBox::indicator:checked {{ background:{ACCENT}; border-color:{ACCENT}; }}
+QGroupBox {{
+    border:1px solid #2a2a4a; border-radius:10px;
+    margin-top:12px; padding:16px;
+    font-weight:bold; color:{TEXT_DIM};
+}}
+QGroupBox::title {{ subcontrol-origin:margin; left:12px; padding:0 6px; color:{ACCENT2}; }}
+
 QFrame#card {{
-    background-color: {BG2}; border-radius: 16px;
-    border: 1px solid #3d3d5c;
+    background:{BG2}; border-radius:16px; border:1px solid #2a2a4a;
 }}
-QFrame#separator {{ background-color: #3d3d5c; max-height: 1px; }}
-QLabel#title {{ font-size: 22px; font-weight: bold; color: {ACCENT}; }}
-QLabel#kana  {{ font-size: 58px; font-weight: bold; color: {TEXT}; }}
-QLabel#kanji {{ font-size: 26px; color: #a0a0c0; }}
-QLabel#romaji {{ font-size: 20px; color: {TEXT_DIM}; font-style: italic; }}
+QFrame#card_glow {{
+    background:{BG2}; border-radius:16px;
+    border:1px solid {ACCENT};
+}}
+QFrame#separator {{ background:#2a2a4a; max-height:1px; }}
+QLabel#title  {{ font-size:22px; font-weight:bold; color:{ACCENT}; }}
+QLabel#kana   {{ font-size:62px; font-weight:bold; color:{TEXT}; }}
+QLabel#kanji  {{ font-size:28px; color:#a0a0c8; }}
+QLabel#romaji {{ font-size:20px; color:{TEXT_DIM}; font-style:italic; }}
+QLabel#badge_new  {{ background:#e9456033; color:{ACCENT}; border:1px solid {ACCENT}; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
+QLabel#badge_ok   {{ background:#43c96e33; color:{GREEN}; border:1px solid {GREEN}; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
+QLabel#badge_cyan {{ background:#00b4d833; color:{ACCENT2}; border:1px solid {ACCENT2}; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
 """
 
-BTN_ANSWER_STYLE = f"""
+BTN_ANS = f"""
     QPushButton {{
-        background-color: {BG2}; color: {TEXT};
-        border: 2px solid #3d3d5c; border-radius: 10px;
-        padding: 14px 18px; font-size: 15px; text-align: left;
+        background:{BG2}; color:{TEXT}; border:2px solid #2a2a4a;
+        border-radius:12px; padding:14px 16px; font-size:15px; text-align:left;
     }}
-    QPushButton:hover {{ border-color: {ACCENT}; background-color: #1a2a4e; }}
-    QPushButton:disabled {{ background-color: {BG2}; color: {TEXT}; }}
+    QPushButton:hover {{ border-color:{ACCENT2}; background:#161632; }}
+    QPushButton:disabled {{ background:{BG2}; color:{TEXT}; }}
 """
-BTN_ANSWER_CORRECT = f"""
+BTN_ANS_OK = f"""
     QPushButton {{
-        background-color: #1a4a2a; border: 2px solid {GREEN};
-        border-radius: 10px; padding: 14px 18px;
-        font-size: 15px; text-align: left; color: #81c784;
+        background:#0d3320; border:2px solid {GREEN};
+        border-radius:12px; padding:14px 16px; font-size:15px; text-align:left; color:#81c784;
     }}
 """
-BTN_ANSWER_WRONG = f"""
+BTN_ANS_FAIL = f"""
     QPushButton {{
-        background-color: #4a1a1a; border: 2px solid {RED};
-        border-radius: 10px; padding: 14px 18px;
-        font-size: 15px; text-align: left; color: #ef9a9a;
+        background:#3a0d0d; border:2px solid {RED};
+        border-radius:12px; padding:14px 16px; font-size:15px; text-align:left; color:#ef9a9a;
     }}
 """
+BTN_KANA_UNSEL = f"""
+    QPushButton {{
+        background:{BG2}; color:{TEXT}; border:1px solid #2a2a4a;
+        border-radius:8px; padding:8px; font-size:22px;
+        min-width:48px; min-height:48px;
+    }}
+    QPushButton:hover {{ border-color:{ACCENT2}; }}
+"""
+BTN_KANA_SEL = f"""
+    QPushButton {{
+        background:#1a3060; color:{ACCENT2}; border:2px solid {ACCENT2};
+        border-radius:8px; padding:8px; font-size:22px;
+        min-width:48px; min-height:48px; font-weight:bold;
+    }}
+"""
+
+# ══════════════════════════════════════════════════════════════════════════════
+# HELPERS UI
+# ══════════════════════════════════════════════════════════════════════════════
+
+def h_sep():
+    f = QFrame(); f.setObjectName("separator")
+    f.setFrameShape(QFrame.Shape.HLine); return f
+
+def card_frame(glow=False):
+    f = QFrame()
+    f.setObjectName("card_glow" if glow else "card")
+    return f
+
+def badge(text, obj_name="badge_new"):
+    l = QLabel(text); l.setObjectName(obj_name); return l
+
+def accent_btn(text: str, color: str = ACCENT) -> QPushButton:
+    b = QPushButton(text)
+    b.setStyleSheet(f"""
+        QPushButton {{
+            background:{color}; color:#fff; font-size:15px; font-weight:bold;
+            padding:11px 32px; border-radius:9px; border:none;
+        }}
+        QPushButton:hover {{ background:{color}cc; }}
+        QPushButton:disabled {{ background:#2a2a4a; color:{TEXT_DIM}; }}
+    """)
+    return b
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# THREAD TTS
+# SFX (Sons via fichiers audio)
+# ══════════════════════════════════════════════════════════════════════════════
+from pathlib import Path
+
+_sfx_cache: dict[str, object] = {}
+_pygame_ok = False
+
+def _init_pygame():
+    global _pygame_ok
+    if _pygame_ok:
+        return True
+    try:
+        import pygame
+        if not pygame.mixer.get_init():
+            pygame.mixer.pre_init(44100, -16, 2, 512)
+            pygame.mixer.init()
+        _pygame_ok = True
+        return True
+    except Exception:
+        return False
+
+def play_sfx(name: str, volume: float = 0.7):
+    """Joue un son SFX par son nom ('correct', 'wrong', 'tick')."""
+    if not _init_pygame():
+        return
+    
+    try:
+        import pygame
+        # Si le son n'a pas encore été chargé, on le cherche dans le dossier 'assets'
+        if name not in _sfx_cache:
+            assets_dir = Path(__file__).parent / "sound assets"
+            
+            # Tu peux utiliser .wav ou .mp3 ici selon ce que tu as téléchargé
+            file_path = assets_dir / f"{name}.wav" 
+            
+            if file_path.exists():
+                _sfx_cache[name] = pygame.mixer.Sound(str(file_path))
+            else:
+                print(f"Attention : Fichier audio manquant -> {file_path}")
+                _sfx_cache[name] = None  # On mémorise qu'il manque pour ne pas spammer d'erreurs
+                return
+                
+        # On joue le son s'il a bien été trouvé
+        snd = _sfx_cache[name]
+        if snd:
+            snd.set_volume(min(1.0, volume))
+            snd.play()
+    except Exception as e:
+        print(f"Erreur lors de la lecture du son {name} : {e}")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TTS THREAD
 # ══════════════════════════════════════════════════════════════════════════════
 
 class TTSThread(QThread):
     error_signal = pyqtSignal(str)
 
-    def __init__(self, text: str, parent=None):
+    def __init__(self, text: str, volume: float = 1.0, parent=None):
         super().__init__(parent)
-        self.text = text
+        self.text   = text
+        self.volume = volume
 
     def run(self):
-        # Essai 1 : gTTS avec Pygame (Son invisible en arrière-plan)
         try:
             from gtts import gTTS
-            import tempfile
-            import os
-            import time
+            import tempfile, time
             import pygame
 
             tts = gTTS(text=self.text, lang="ja")
@@ -141,81 +265,57 @@ class TTSThread(QThread):
                 fname = f.name
             tts.save(fname)
 
-            # Lecture silencieuse avec Pygame
-            pygame.mixer.init()
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
             pygame.mixer.music.load(fname)
+            pygame.mixer.music.set_volume(self.volume)
             pygame.mixer.music.play()
-
-            # On attend que le son finisse de jouer avant de supprimer le fichier
             while pygame.mixer.music.get_busy():
-                time.sleep(0.1)
-
-            pygame.mixer.quit()
-            
-            # Nettoyage sécurisé
-            try:
-                os.unlink(fname)
-            except PermissionError:
-                pass # Si Windows bloque encore le fichier, on l'ignore
+                time.sleep(0.05)
+            pygame.mixer.music.unload()
+            try: os.unlink(fname)
+            except Exception: pass
             return
-
-        except Exception as e:
-            print("Erreur gTTS/Pygame:", e)
+        except Exception:
             pass
 
-        # Essai 2 : Fallback sur pyttsx3 (voix robotique de l'OS)
         try:
             import pyttsx3
             engine = pyttsx3.init()
             for v in engine.getProperty("voices"):
                 if "japanese" in v.name.lower() or "ja" in v.id.lower():
-                    engine.setProperty("voice", v.id)
-                    break
+                    engine.setProperty("voice", v.id); break
+            engine.setProperty("volume", self.volume)
             engine.say(self.text)
             engine.runAndWait()
         except Exception as e:
-            self.error_signal.emit(
-                "TTS indisponible. Vérifiez que pygame et gTTS sont installés."
-            )
+            self.error_signal.emit("TTS indisponible (installez gTTS + pygame).")
+
+
+def _get_settings() -> QSettings:
+    return QSettings("JapaneseApp", "Flashcards")
+
+def sfx_vol() -> float:
+    return _get_settings().value("sfx_volume", 70, type=int) / 100
+
+def tts_vol() -> float:
+    return _get_settings().value("tts_volume", 80, type=int) / 100
+
+def sfx_enabled() -> bool:
+    return bool(_get_settings().value("sfx_enabled", True, type=bool))
+
+def auto_tts() -> bool:
+    return bool(_get_settings().value("auto_tts", False, type=bool))
+
+def timer_enabled() -> bool:
+    return bool(_get_settings().value("timer_enabled", False, type=bool))
+
+def timer_secs() -> int:
+    return _get_settings().value("timer_seconds", 10, type=int)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# HELPERS UI
-# ══════════════════════════════════════════════════════════════════════════════
-
-def h_sep():
-    f = QFrame()
-    f.setObjectName("separator")
-    f.setFrameShape(QFrame.Shape.HLine)
-    return f
-
-
-def lbl(text, style="", parent=None):
-    l = QLabel(text, parent)
-    if style:
-        l.setStyleSheet(style)
-    return l
-
-
-def card_frame():
-    f = QFrame()
-    f.setObjectName("card")
-    return f
-
-
-def level_badge(level: int) -> QLabel:
-    color = LEVEL_COLORS[min(level, 5)]
-    name  = db.LEVEL_NAMES[min(level, 5)]
-    b = QLabel(f"  {name}  ")
-    b.setStyleSheet(
-        f"background-color:{color}33; color:{color}; border: 1px solid {color};"
-        f"border-radius:10px; padding:3px 8px; font-size:12px; font-weight:bold;"
-    )
-    return b
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# QUIZ : ÉCRAN DE CONFIGURATION
+# QUIZ : CONFIGURATION
 # ══════════════════════════════════════════════════════════════════════════════
 
 class QuizConfigWidget(QWidget):
@@ -228,68 +328,50 @@ class QuizConfigWidget(QWidget):
     def _build(self):
         root = QVBoxLayout(self)
         root.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.setSpacing(24)
-        root.setContentsMargins(40, 40, 40, 40)
+        root.setSpacing(22); root.setContentsMargins(40,40,40,40)
 
-        # Titre
         t = QLabel("🎯  Nouvelle Session de Quiz")
-        t.setObjectName("title")
-        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(t)
+        t.setObjectName("title"); t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(t); root.addWidget(h_sep())
 
-        root.addWidget(h_sep())
-
-        # Carte de config
         card = card_frame()
-        cl = QGridLayout(card)
-        cl.setSpacing(14)
-        cl.setContentsMargins(30, 30, 30, 30)
+        cl   = QGridLayout(card); cl.setSpacing(14); cl.setContentsMargins(30,30,30,30)
 
         def row(label, widget, r):
-            lb = QLabel(label)
-            lb.setStyleSheet(f"color:{TEXT_DIM};")
-            cl.addWidget(lb, r, 0)
-            cl.addWidget(widget, r, 1)
+            lb = QLabel(label); lb.setStyleSheet(f"color:{TEXT_DIM};")
+            cl.addWidget(lb, r, 0); cl.addWidget(widget, r, 1)
 
-        self.famille_cb = QComboBox(); self.famille_cb.setMinimumWidth(220)
+        self.famille_cb = QComboBox(); self.famille_cb.setMinimumWidth(240)
         self.mode_cb    = QComboBox()
-        self.mode_cb.addItems(["🧠 Smart SRS (priorité aux cartes dues)",
-                                "🎲 Aléatoire",
-                                "💀 Mort Subite (stop au premier faux)"])
-        self.size_sp    = QSpinBox(); self.size_sp.setRange(5, 500); self.size_sp.setValue(20); self.size_sp.setSingleStep(5)
+        self.mode_cb.addItems(["🧠 Smart SRS","🎲 Aléatoire","💀 Mort Subite"])
+        self.size_sp    = QSpinBox()
+        self.size_sp.setRange(5,500); self.size_sp.setValue(20); self.size_sp.setSingleStep(5)
         self.dir_cb     = QComboBox()
-        self.dir_cb.addItems(["🇯🇵 → 🇫🇷   Japonais → Français",
-                               "🇫🇷 → 🇯🇵   Français → Japonais"])
+        self.dir_cb.addItems(["🇯🇵 → 🇫🇷  Japonais → Français",
+                               "🇫🇷 → 🇯🇵  Français → Japonais"])
+        self.input_cb   = QComboBox()
+        self.input_cb.addItems(["✅  QCM (4 choix)","✏️  Écriture libre"])
+        self.focus_chk  = QCheckBox("Réviser uniquement les mots ⭐ Focus")
 
         row("Famille / Type :", self.famille_cb, 0)
-        row("Mode :",            self.mode_cb,    1)
-        row("Nombre de mots :",  self.size_sp,    2)
-        row("Direction :",       self.dir_cb,     3)
-
+        row("Mode :",            self.mode_cb,   1)
+        row("Nombre de mots :",  self.size_sp,   2)
+        row("Direction :",       self.dir_cb,    3)
+        row("Saisie :",          self.input_cb,  4)
+        cl.addWidget(self.focus_chk, 5, 0, 1, 2)
         root.addWidget(card)
+        
 
-        # Bouton start
-        btn = QPushButton("▶   Démarrer")
-        btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {ACCENT}; color: white;
-                font-size: 17px; font-weight: bold;
-                padding: 14px 50px; border-radius: 10px;
-            }}
-            QPushButton:hover {{ background-color: #c73550; }}
-        """)
+        btn = accent_btn("▶   Démarrer")
         btn.clicked.connect(self._emit)
         root.addWidget(btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # Infos DB (On crée info_lbl en premier)
         self.info_lbl = QLabel("")
         self.info_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
         self.info_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.info_lbl)
-        
-        # MAINTENANT on peut appeler ces méthodes en toute sécurité
-        self.refresh_familles() 
         self._update_info()
+        self.refresh_familles()
 
     def refresh_familles(self):
         self.famille_cb.clear()
@@ -300,19 +382,20 @@ class QuizConfigWidget(QWidget):
 
     def _update_info(self):
         total = db.count_words()
-        stats = db.get_stats()
-        due   = stats.get("due_today", 0)
+        due   = db.get_stats().get("due_today", 0)
         self.info_lbl.setText(f"{total} mots en base  •  {due} cartes à réviser aujourd'hui")
 
     def _emit(self):
-        t = self.famille_cb.currentText()
+        t       = self.famille_cb.currentText()
         famille = None if t.startswith("✨") else t
-        mode_map = {0: "smart", 1: "random", 2: "infini"}
+        modes   = {0:"smart", 1:"random", 2:"infini"}
         self.start_quiz.emit({
-            "famille": famille,
-            "mode":    mode_map[self.mode_cb.currentIndex()],
-            "size":    self.size_sp.value(),
-            "reverse": self.dir_cb.currentIndex() == 1,
+            "famille":    famille,
+            "mode":       modes[self.mode_cb.currentIndex()],
+            "size":       self.size_sp.value(),
+            "reverse":    self.dir_cb.currentIndex() == 1,
+            "write_mode": self.input_cb.currentIndex() == 1,
+            "focus_only": self.focus_chk.isChecked(),
         })
 
 
@@ -325,48 +408,58 @@ class QuizSessionWidget(QWidget):
 
     def __init__(self, config: dict, parent=None):
         super().__init__(parent)
-        self.config    = config
-        self.words     = []
-        self.cur       = 0
-        self.correct   = 0
-        self.answered  = False
-        self.session_id= None
-        self.is_infini = config["mode"] == "infini"
-        self._tts      = None
+        self.config     = config
+        self.words      = []
+        self.cur        = 0
+        self.correct    = 0
+        self.answered   = False
+        self.session_id = None
+        self.is_infini  = config["mode"] == "infini"
+        self.write_mode = config.get("write_mode", False)
+        self._tts_thread= None
+        self._timer     = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer_val = 0
         self._build()
         self._load_words()
 
-    # ── Build UI ──────────────────────────────────────────────────────────────
+    # ── UI ────────────────────────────────────────────────────────────────────
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setSpacing(12)
-        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(10); root.setContentsMargins(20,14,20,14)
 
-        # Top bar
+        # ── Top bar ───────────────────────────────────────────────────────────
         top = QHBoxLayout()
         self.btn_quit = QPushButton("✕ Quitter")
         self.btn_quit.setFixedWidth(110)
         self.btn_quit.clicked.connect(self._end)
         top.addWidget(self.btn_quit)
 
-        self.progress = QProgressBar()
-        self.progress.setFixedHeight(18)
+        self.progress = QProgressBar(); self.progress.setFixedHeight(18)
         top.addWidget(self.progress)
 
         self.score_lbl = QLabel("✓ 0  ✗ 0")
         self.score_lbl.setStyleSheet("font-size:15px; font-weight:bold;")
-        self.score_lbl.setFixedWidth(120)
-        self.score_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.score_lbl.setFixedWidth(130)
+        self.score_lbl.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.score_lbl)
         root.addLayout(top)
 
+        # ── Timer bar ─────────────────────────────────────────────────────────
+        self.timer_bar = QProgressBar()
+        self.timer_bar.setFixedHeight(8)
+        self.timer_bar.setTextVisible(False)
+        self.timer_bar.setStyleSheet(
+            f"QProgressBar::chunk {{ background:{ORANGE}; border-radius:4px; }}"
+        )
+        self.timer_bar.setVisible(False)
+        root.addWidget(self.timer_bar)
+
         # ── Carte ─────────────────────────────────────────────────────────────
-        self.card = card_frame()
-        self.card.setMinimumHeight(210)
+        self.card = card_frame(); self.card.setMinimumHeight(200)
         cl = QVBoxLayout(self.card)
-        cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cl.setSpacing(6)
+        cl.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.setSpacing(6)
 
         self.famille_lbl = QLabel("")
         self.famille_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -375,54 +468,58 @@ class QuizSessionWidget(QWidget):
         )
         cl.addWidget(self.famille_lbl)
 
-        self.main_lbl = QLabel("")
-        self.main_lbl.setObjectName("kana")
+        self.main_lbl = QLabel(""); self.main_lbl.setObjectName("kana")
         self.main_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.main_lbl.setWordWrap(True)
-        cl.addWidget(self.main_lbl)
+        self.main_lbl.setWordWrap(True); cl.addWidget(self.main_lbl)
 
-        self.second_lbl = QLabel("")
-        self.second_lbl.setObjectName("kanji")
+        self.second_lbl = QLabel(""); self.second_lbl.setObjectName("kanji")
         self.second_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cl.addWidget(self.second_lbl)
 
-        self.third_lbl = QLabel("")
-        self.third_lbl.setObjectName("romaji")
+        self.third_lbl = QLabel(""); self.third_lbl.setObjectName("romaji")
         self.third_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cl.addWidget(self.third_lbl)
 
-        # TTS
         tts_row = QHBoxLayout()
         self.btn_tts = QPushButton("🔊")
-        self.btn_tts.setFixedSize(60, 60)
-        self.btn_tts.setStyleSheet("""
-            font-size: 34px; 
-            background-color: #16213e; 
-            border: 1px solid #3d3d5c; 
-            border-radius: 10px;
-        """)
-        self.btn_tts.setToolTip("Écouter la prononciation")
+        self.btn_tts.setFixedSize(54,54)
+        self.btn_tts.setStyleSheet(
+            f"font-size:28px; background:{BG3}; border:1px solid #2a2a4a; border-radius:12px;"
+        )
+        self.btn_tts.setToolTip("Écouter (gTTS)")
         self.btn_tts.clicked.connect(self._play_tts)
         tts_row.addWidget(self.btn_tts, alignment=Qt.AlignmentFlag.AlignCenter)
         cl.addLayout(tts_row)
-
         root.addWidget(self.card)
 
-        # ── Réponses (2×2) ────────────────────────────────────────────────────
-        ans_widget = QWidget()
-        ans_grid   = QGridLayout(ans_widget)
-        ans_grid.setSpacing(10)
-
+        # ── Zone réponses (QCM) ───────────────────────────────────────────────
+        self.ans_widget = QWidget()
+        ans_grid = QGridLayout(self.ans_widget); ans_grid.setSpacing(10)
         self.ans_btns   = []
-        self.correct_idx = -1
+        self.correct_idx= -1
         for i in range(4):
-            btn = QPushButton()
-            btn.setMinimumHeight(62)
-            btn.setStyleSheet(BTN_ANSWER_STYLE)
-            btn.clicked.connect(lambda _, idx=i: self._answer(idx))
-            ans_grid.addWidget(btn, i // 2, i % 2)
-            self.ans_btns.append(btn)
-        root.addWidget(ans_widget)
+            b = QPushButton(); b.setMinimumHeight(64)
+            b.setStyleSheet(BTN_ANS)
+            b.clicked.connect(lambda _, idx=i: self._answer(idx))
+            ans_grid.addWidget(b, i//2, i%2)
+            self.ans_btns.append(b)
+        root.addWidget(self.ans_widget)
+
+        # ── Zone réponse écriture ─────────────────────────────────────────────
+        self.write_widget = QWidget()
+        wl = QVBoxLayout(self.write_widget); wl.setSpacing(8)
+        self.write_input = QLineEdit()
+        self.write_input.setPlaceholderText("Tapez votre réponse en romaji…")
+        self.write_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.write_input.setStyleSheet(
+            f"font-size:22px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;"
+        )
+        self.write_input.returnPressed.connect(self._submit_write)
+        wl.addWidget(self.write_input)
+        self.btn_submit = accent_btn("✓  Valider", ACCENT2)
+        self.btn_submit.clicked.connect(self._submit_write)
+        wl.addWidget(self.btn_submit, alignment=Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.write_widget)
 
         # ── Feedback ──────────────────────────────────────────────────────────
         self.feedback = QLabel("")
@@ -432,31 +529,27 @@ class QuizSessionWidget(QWidget):
         root.addWidget(self.feedback)
 
         self.btn_next = QPushButton("Suivant  →")
-        self.btn_next.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {BG3}; font-size:15px; font-weight:bold;
-                padding:10px 40px; border-radius:8px;
-            }}
-        """)
+        self.btn_next.setStyleSheet(
+            f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;"
+        )
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self._next)
         root.addWidget(self.btn_next, alignment=Qt.AlignmentFlag.AlignCenter)
 
-    # ── Logique quiz ──────────────────────────────────────────────────────────
+    # ── Logique ───────────────────────────────────────────────────────────────
 
     def _load_words(self):
-        cfg = self.config
+        cfg   = self.config
         limit = 500 if self.is_infini else cfg["size"]
-        self.words = list(db.get_words_for_session(cfg["famille"], limit, cfg["mode"]))
+        self.words = list(db.get_words_for_session(
+            cfg["famille"], limit, cfg["mode"], cfg.get("focus_only", False)
+        ))
         random.shuffle(self.words)
-
         if not self.words:
             QMessageBox.warning(self, "Aucun mot",
-                "Aucun mot disponible pour ces paramètres.\n"
-                "Importez d'abord des données dans l'onglet Import.")
-            self.session_ended.emit({"total": 0, "correct": 0, "pct": 0})
+                "Aucun mot disponible pour ces paramètres.")
+            self.session_ended.emit({"total":0,"correct":0,"pct":0})
             return
-
         self.session_id = db.create_session(cfg["mode"], cfg.get("famille") or "all")
         self._update_progress()
         self._show_q()
@@ -464,11 +557,9 @@ class QuizSessionWidget(QWidget):
     def _show_q(self):
         if self.cur >= len(self.words):
             if self.is_infini:
-                random.shuffle(self.words)
-                self.cur = 0
+                random.shuffle(self.words); self.cur = 0
             else:
-                self._end()
-                return
+                self._end(); return
 
         self.answered = False
         word = self.words[self.cur]
@@ -476,172 +567,190 @@ class QuizSessionWidget(QWidget):
 
         self.famille_lbl.setText((word["famille"] or "").upper())
 
-        # Distracteurs
-        dist = db.get_distractors(word, count=3)
-
         if not rev:
-            # Mode normal : JP -> FR
-            self.main_lbl.setStyleSheet("font-size:58px; font-weight:bold; color:#ffffff;")
+            self.main_lbl.setStyleSheet("font-size:62px; font-weight:bold; color:#fff;")
             self.main_lbl.setText(word["kana"] or "")
             self.second_lbl.setText(word["kanji"] or "")
             self.third_lbl.setText(word["romaji"] or "")
-            
-            self.second_lbl.setVisible(True)
-            self.third_lbl.setVisible(True)
-            self.btn_tts.setVisible(True) # TTS visible
-            self.btn_tts.setEnabled(True)
-
+            self.second_lbl.setVisible(True); self.third_lbl.setVisible(True)
+            self.btn_tts.setVisible(True); self.btn_tts.setEnabled(True)
             correct_txt = word["traduction"]
-            wrongs      = [d["traduction"] for d in dist]
         else:
-            # Mode inverse : FR -> JP
-            self.main_lbl.setStyleSheet("font-size:36px; font-weight:bold; color:#ffffff;")
+            self.main_lbl.setStyleSheet("font-size:36px; font-weight:bold; color:#fff;")
             self.main_lbl.setText(word["traduction"] or "")
-            
-            # Cacher les labels vides et le TTS pour ne pas tricher
-            self.second_lbl.setVisible(False)
-            self.third_lbl.setVisible(False)
+            self.second_lbl.setVisible(False); self.third_lbl.setVisible(False)
             self.btn_tts.setVisible(False)
+            s = _get_settings()
+            dm = s.value("reverse_display", 0, type=int)
+            def fmt(w):
+                if dm == 0: return w["kana"]
+                elif dm == 1: return w["romaji"]
+                return f"{w['kana']} ({w['romaji']})"
+            correct_txt = fmt(word)
 
-            # Lire les paramètres pour les boutons de réponse
-            from PyQt6.QtCore import QSettings
-            settings = QSettings("JapaneseApp", "Flashcards")
-            disp_mode = settings.value("reverse_display", 0, type=int)
+        # Affichage mode écriture vs QCM
+        self.ans_widget.setVisible(not self.write_mode)
+        self.write_widget.setVisible(self.write_mode)
 
-            def format_choice(w):
-                if disp_mode == 0: return w["kana"]
-                elif disp_mode == 1: return w["romaji"]
-                else: return f"{w['kana']} ({w['romaji']})"
+        if not self.write_mode:
+            dist = db.get_distractors(word, 3)
+            if not rev:
+                wrongs = [d["traduction"] for d in dist]
+            else:
+                s  = _get_settings(); dm = s.value("reverse_display", 0, type=int)
+                def fmt2(w):
+                    if dm==0: return w["kana"]
+                    elif dm==1: return w["romaji"]
+                    return f"{w['kana']} ({w['romaji']})"
+                wrongs = [fmt2(d) for d in dist]
+            choices = [correct_txt] + wrongs[:3]
+            while len(choices) < 4: choices.append("—")
+            random.shuffle(choices)
+            self.correct_idx = choices.index(correct_txt)
+            for btn, ans in zip(self.ans_btns, choices):
+                btn.setText(ans); btn.setEnabled(True)
+                btn.setStyleSheet(BTN_ANS)
+        else:
+            self.write_input.clear(); self.write_input.setEnabled(True)
+            self.btn_submit.setEnabled(True)
+            QTimer.singleShot(100, self.write_input.setFocus)
 
-            correct_txt = format_choice(word)
-            wrongs      = [format_choice(d) for d in dist]
+        self.feedback.setText(""); self.btn_next.setVisible(False)
 
-        choices = [correct_txt] + wrongs[:3]
-        while len(choices) < 4:
-            choices.append("—")
-        random.shuffle(choices)
-        self.correct_idx = choices.index(correct_txt)
+        # Timer
+        use_timer = timer_enabled()
+        self.timer_bar.setVisible(use_timer)
+        if use_timer:
+            self._timer_val = timer_secs() * 10
+            self.timer_bar.setRange(0, self._timer_val)
+            self.timer_bar.setValue(self._timer_val)
+            self._timer.start(100)
 
-        for btn, ans in zip(self.ans_btns, choices):
-            btn.setText(ans)
-            btn.setEnabled(True)
-            btn.setStyleSheet(BTN_ANSWER_STYLE)
-
-        self.feedback.setText("")
-        self.btn_next.setVisible(False)
+    def _submit_write(self):
+        if self.answered: return
+        typed = self.write_input.text().strip()
+        if not typed: return
+        word      = self.words[self.cur]
+        rev       = self.config.get("reverse", False)
+        correct_t = word["traduction"] if not rev else word["kana"]
+        ok = kd.check_romaji(typed, correct_t) if not rev else (
+             typed.lower() == correct_t.lower())
+        self._process_answer(ok, word)
 
     def _answer(self, idx: int):
-        if self.answered:
-            return
+        if self.answered: return
+        word = self.words[self.cur]
+        ok   = (idx == self.correct_idx)
+        for i, btn in enumerate(self.ans_btns):
+            btn.setEnabled(False)
+            if i == self.correct_idx:     btn.setStyleSheet(BTN_ANS_OK)
+            elif i == idx and not ok:     btn.setStyleSheet(BTN_ANS_FAIL)
+        self._process_answer(ok, word)
+
+    def _process_answer(self, ok: bool, word):
+        self._timer.stop()
         self.answered = True
-        word    = self.words[self.cur]
-        ok      = (idx == self.correct_idx)
-        if ok:
-            self.correct += 1
+        if ok: self.correct += 1
+
+        # SFX
+        if sfx_enabled():
+            play_sfx("correct" if ok else "wrong", sfx_vol())
 
         db.update_word_after_answer(word["id"], ok)
         if self.session_id:
             db.add_session_detail(self.session_id, word["id"], ok)
 
-        # Colorisation des boutons
-        for i, btn in enumerate(self.ans_btns):
-            btn.setEnabled(False)
-            if i == self.correct_idx:
-                btn.setStyleSheet(BTN_ANSWER_CORRECT)
-            elif i == idx and not ok:
-                btn.setStyleSheet(BTN_ANSWER_WRONG)
-
-        # ── NOUVEAU : Révéler la carte en mode Inverse ──
+        # Révélation carte en mode inverse
         rev = self.config.get("reverse", False)
         if rev:
+            self.main_lbl.setStyleSheet("font-size:62px; font-weight:bold; color:#fff;")
             self.main_lbl.setText(word["kana"] or "")
-            self.main_lbl.setStyleSheet("font-size:58px; font-weight:bold; color:#ffffff;")
-            self.second_lbl.setText(word["kanji"] or "")
-            self.second_lbl.setVisible(True)
-            self.third_lbl.setText(word["romaji"] or "")
-            self.third_lbl.setVisible(True)
-            self.btn_tts.setVisible(True) # Réafficher le TTS pour l'écouter !
+            self.second_lbl.setText(word["kanji"] or ""); self.second_lbl.setVisible(True)
+            self.third_lbl.setText(word["romaji"] or ""); self.third_lbl.setVisible(True)
+            self.btn_tts.setVisible(True)
 
-        # Feedback
-        old_lvl = word["niveau_maitrise"]
-        new_lvl = min(old_lvl + 1, 5) if ok else max(old_lvl - 1, 0)
+        old = word["niveau_maitrise"]
+        new = min(old+1,5) if ok else max(old-1,0)
         if ok:
-            self.feedback.setText(f"✅  Correct !   Niveau {old_lvl} → {new_lvl}")
+            self.feedback.setText(f"✅  Correct !   {old} → {new}")
             self.feedback.setStyleSheet(f"font-size:13px; color:{GREEN};")
         else:
-            trad = word["traduction"] if not rev else word["kana"]
-            self.feedback.setText(
-                f"❌  Faux.  Bonne réponse : «{trad}»   Niveau {old_lvl} → {new_lvl}"
-            )
+            ans = word["traduction"] if not rev else word["kana"]
+            self.feedback.setText(f"❌  Faux.  «{ans}»   {old} → {new}")
             self.feedback.setStyleSheet(f"font-size:13px; color:{RED};")
 
+        # Auto-TTS
+        if auto_tts():
+            if ok:
+                QTimer.singleShot(1000, self._play_tts)
+            else:
+                QTimer.singleShot(1150, self._play_tts)
+
         self._update_progress()
-
         if self.is_infini and not ok:
-            QTimer.singleShot(2200, self._end)
-            return
-
+            QTimer.singleShot(2200, self._end); return
         self.btn_next.setVisible(True)
 
+    def _tick(self):
+        self._timer_val -= 1
+        self.timer_bar.setValue(self._timer_val)
+        pct = self._timer_val / (timer_secs() * 10)
+        col = GREEN if pct > .5 else ORANGE if pct > .25 else RED
+        self.timer_bar.setStyleSheet(
+            f"QProgressBar::chunk {{ background:{col}; border-radius:4px; }}"
+        )
+        if sfx_enabled() and self._timer_val % 10 == 0 and pct < 0.3:
+            play_sfx("tick", sfx_vol() * 0.5)
+        if self._timer_val <= 0:
+            self._timer.stop()
+            if not self.answered:
+                self._process_answer(False, self.words[self.cur])
+
     def _next(self):
-        self.cur += 1
-        self._update_progress()
-        self._show_q()
+        self.cur += 1; self._update_progress(); self._show_q()
 
     def _update_progress(self):
-        total = len(self.words)
-        done  = self.cur
-        wrong = done - self.correct
+        total = len(self.words); done = self.cur; wrong = done - self.correct
         if self.is_infini:
-            self.progress.setRange(0, 0)
+            self.progress.setRange(0,0)
         else:
-            self.progress.setRange(0, total)
-            self.progress.setValue(done)
+            self.progress.setRange(0, total); self.progress.setValue(done)
             self.progress.setFormat(f"  {done} / {total}")
         self.score_lbl.setText(f"✓ {self.correct}   ✗ {wrong}")
 
     def _play_tts(self):
-        if self.cur >= len(self.words):
-            return
+        if self.cur >= len(self.words): return
         text = self.words[self.cur]["kana"] or self.words[self.cur]["kanji"] or ""
-        if not text:
-            return
-        if self._tts and self._tts.isRunning():
-            return
-        self._tts = TTSThread(text)
-        self._tts.error_signal.connect(lambda m: self.feedback.setText(m))
-        self._tts.start()
+        if not text or (self._tts_thread and self._tts_thread.isRunning()): return
+        self._tts_thread = TTSThread(text, tts_vol())
+        self._tts_thread.error_signal.connect(lambda m: self.feedback.setText(m))
+        self._tts_thread.start()
 
     def _end(self):
-        total = self.cur
-        pct   = round(self.correct / total * 100) if total else 0
+        self._timer.stop()
+        total = self.cur; pct = round(self.correct/total*100) if total else 0
         if self.session_id:
             db.finish_session(self.session_id, total, self.correct)
-        self.session_ended.emit({"total": total, "correct": self.correct, "pct": pct})
+        self.session_ended.emit({"total":total,"correct":self.correct,"pct":pct})
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# QUIZ : WIDGET PRINCIPAL (config → session)
+# QUIZ WIDGET (orchestrateur config ↔ session)
 # ══════════════════════════════════════════════════════════════════════════════
 
 class QuizWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.stack   = QStackedWidget()
-        self.session = None
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        self.stack = QStackedWidget(); self.session = None
+        lay = QVBoxLayout(self); lay.setContentsMargins(0,0,0,0)
         lay.addWidget(self.stack)
-
         self.config_w = QuizConfigWidget()
         self.config_w.start_quiz.connect(self._start)
         self.stack.addWidget(self.config_w)
 
     def _start(self, cfg: dict):
         if self.session:
-            self.stack.removeWidget(self.session)
-            self.session.deleteLater()
+            self.stack.removeWidget(self.session); self.session.deleteLater()
         self.session = QuizSessionWidget(cfg)
         self.session.session_ended.connect(self._on_end)
         self.stack.addWidget(self.session)
@@ -651,11 +760,9 @@ class QuizWidget(QWidget):
         total, correct, pct = res["total"], res["correct"], res["pct"]
         if total > 0:
             emoji = "🏆" if pct >= 80 else "📚" if pct >= 60 else "💪"
-            QMessageBox.information(
-                self, "Session terminée",
+            QMessageBox.information(self, "Session terminée",
                 f"{emoji}  Score : {correct}/{total}  ({pct}%)\n\n"
-                + ("Excellent !" if pct >= 80 else "Continue ainsi !" if pct >= 60 else "Reviens demain !")
-            )
+                + ("Excellent !" if pct>=80 else "Continue ainsi !" if pct>=60 else "Reviens demain !"))
         self.config_w.refresh_familles()
         self.stack.setCurrentWidget(self.config_w)
 
@@ -664,106 +771,718 @@ class QuizWidget(QWidget):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# ONGLET : MES CARTES
+# KANA QUIZ : SÉLECTION + 4 PHASES
 # ══════════════════════════════════════════════════════════════════════════════
 
-class CardsWidget(QWidget):
-    def __init__(self, parent=None):
+class KanaGroupSelector(QWidget):
+    """Grille de sélection des groupes kana (style kana.pro)."""
+    selection_changed = pyqtSignal()
+
+    def __init__(self, script: str = "hiragana", parent=None):
         super().__init__(parent)
+        self.script   = script
+        self.selected : set[str] = set()
+        self._buttons : dict[str, QPushButton] = {}
         self._build()
-        self.refresh()
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(10)
+        root.setSpacing(8); root.setContentsMargins(0,0,0,0)
 
-        # Titre
-        t = QLabel("📚  Mes Cartes")
-        t.setObjectName("title")
-        root.addWidget(t)
+        data = kd.HIRAGANA if self.script == "hiragana" else kd.KATAKANA
 
+        for section_name, groups in [
+            ("Basiques",  kd.BASIC_GROUPS),
+            ("Dakuten / Handakuten", kd.DAKUTEN_GROUPS),
+            ("Yoon (combinés)", kd.YOON_GROUPS),
+        ]:
+            sec_lbl = QLabel(section_name)
+            sec_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px; font-weight:bold; letter-spacing:1px;")
+            root.addWidget(sec_lbl)
+
+            wrap = QWidget()
+            flow = QGridLayout(wrap); flow.setSpacing(6)
+            col  = 0; row_ = 0
+
+            for g in groups:
+                if g not in data: continue
+                pairs = data[g]
+                sample = pairs[0][0] if pairs else g
+                btn    = QPushButton(sample)
+                btn.setToolTip(f"{g}  ({', '.join(p[1] for p in pairs)})")
+                btn.setStyleSheet(BTN_KANA_UNSEL)
+                btn.setFixedSize(52, 52)
+                btn.setCheckable(True)
+                btn.toggled.connect(lambda checked, gr=g: self._toggle(gr, checked))
+                flow.addWidget(btn, row_, col)
+                self._buttons[g] = btn
+                col += 1
+                if col >= 8: col = 0; row_ += 1
+
+            root.addWidget(wrap)
+
+        # Boutons Tout sélectionner / désélectionner
+        btn_row = QHBoxLayout()
+        b_all = QPushButton("☑ Tout sélectionner")
+        b_none= QPushButton("☐ Tout désélectionner")
+        b_all.clicked.connect(self._select_all)
+        b_none.clicked.connect(self._select_none)
+        btn_row.addWidget(b_all); btn_row.addWidget(b_none); btn_row.addStretch()
+        root.addLayout(btn_row)
+
+    def _toggle(self, group: str, checked: bool):
+        if checked:
+            self.selected.add(group)
+            self._buttons[group].setStyleSheet(BTN_KANA_SEL)
+        else:
+            self.selected.discard(group)
+            self._buttons[group].setStyleSheet(BTN_KANA_UNSEL)
+        self.selection_changed.emit()
+
+    def _select_all(self):
+        for g, b in self._buttons.items():
+            b.blockSignals(True); b.setChecked(True); b.blockSignals(False)
+            self.selected.add(g); b.setStyleSheet(BTN_KANA_SEL)
+        self.selection_changed.emit()
+
+    def _select_none(self):
+        for g, b in self._buttons.items():
+            b.blockSignals(True); b.setChecked(False); b.blockSignals(False)
+            self.selected.discard(g); b.setStyleSheet(BTN_KANA_UNSEL)
+        self.selection_changed.emit()
+
+    def get_selected_kana(self) -> list[tuple[str,str]]:
+        return kd.get_kana_for_groups(list(self.selected), self.script)
+
+
+class KanaQuizSession(QWidget):
+    """Session de quiz kana avec 4 phases d'intensité croissante."""
+    session_done = pyqtSignal()
+
+    PHASES = [
+        ("Phase 1", "QCM : Kana → Romaji"),
+        ("Phase 2", "QCM : Romaji → Kana"),
+        ("Phase 3", "Écriture : Kana → Romaji"),
+        ("Phase 4", "Mot composé → Romaji"),
+    ]
+
+    def __init__(self, kana_list: list[tuple[str,str]], phases: list[int], parent=None):
+        super().__init__(parent)
+        self.kana_list  = kana_list
+        self.phases     = phases   # ex: [0,1,2,3] ou subset
+        self.phase_idx  = 0
+        self.correct    = 0
+        self.total      = 0
+        self._tts       = None
+        self._build()
+        self._start_phase()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setSpacing(12); root.setContentsMargins(20,14,20,14)
+
+        top = QHBoxLayout()
+        self.btn_quit = QPushButton("✕ Quitter")
+        self.btn_quit.setFixedWidth(110)
+        self.btn_quit.clicked.connect(self.session_done)
+        top.addWidget(self.btn_quit)
+
+        self.progress = QProgressBar(); self.progress.setFixedHeight(18)
+        top.addWidget(self.progress)
+
+        self.score_lbl = QLabel("✓ 0  ✗ 0")
+        self.score_lbl.setStyleSheet("font-size:15px; font-weight:bold;")
+        self.score_lbl.setFixedWidth(130)
+        self.score_lbl.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.score_lbl)
+        root.addLayout(top)
+
+        self.phase_lbl = QLabel("")
+        self.phase_lbl.setStyleSheet(f"color:{ACCENT2}; font-size:13px; font-weight:bold;")
+        self.phase_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.phase_lbl)
+
+        # Carte kana
+        self.card = card_frame(); self.card.setMinimumHeight(180)
+        cl = QVBoxLayout(self.card); cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.q_label = QLabel("")
+        self.q_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.q_label.setWordWrap(True)
+        self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
+        cl.addWidget(self.q_label)
+        root.addWidget(self.card)
+
+        # QCM
+        self.qcm_widget = QWidget()
+        qg = QGridLayout(self.qcm_widget); qg.setSpacing(10)
+        self.ans_btns = []
+        for i in range(4):
+            b = QPushButton(); b.setMinimumHeight(62); b.setStyleSheet(BTN_ANS)
+            b.clicked.connect(lambda _, idx=i: self._answer_qcm(idx))
+            qg.addWidget(b, i//2, i%2); self.ans_btns.append(b)
+        root.addWidget(self.qcm_widget)
+
+        # Écriture
+        self.write_widget = QWidget()
+        wl = QVBoxLayout(self.write_widget); wl.setSpacing(8)
+        self.write_input = QLineEdit()
+        self.write_input.setPlaceholderText("Romaji…")
+        self.write_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+        self.write_input.returnPressed.connect(self._answer_write)
+        wl.addWidget(self.write_input)
+        self.btn_validate = accent_btn("✓  Valider", ACCENT2)
+        self.btn_validate.clicked.connect(self._answer_write)
+        wl.addWidget(self.btn_validate, alignment=Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.write_widget)
+
+        self.feedback = QLabel("")
+        self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.feedback.setStyleSheet("font-size:14px; font-weight:bold;")
+        root.addWidget(self.feedback)
+
+        self.btn_next = QPushButton("Suivant  →")
+        self.btn_next.setStyleSheet(f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;")
+        self.btn_next.setVisible(False)
+        self.btn_next.clicked.connect(self._next)
+        root.addWidget(self.btn_next, alignment=Qt.AlignmentFlag.AlignCenter)
+
+    # ── Logique phases ────────────────────────────────────────────────────────
+
+    def _start_phase(self):
+        if self.phase_idx >= len(self.phases):
+            self._show_results(); return
+
+        ph = self.phases[self.phase_idx]
+        self.phase_lbl.setText(f"{self.PHASES[ph][0]} — {self.PHASES[ph][1]}")
+        self.queue = list(self.kana_list); random.shuffle(self.queue)
+        self.q_idx = 0; self.ph_correct = 0
+        self.progress.setRange(0, len(self.queue)); self.progress.setValue(0)
+        self._show_q()
+
+    def _show_q(self):
+        if self.q_idx >= len(self.queue):
+            # Récap phase
+            pct = round(self.ph_correct / len(self.queue) * 100) if self.queue else 0
+            QMessageBox.information(self, f"Phase {self.phases[self.phase_idx]+1} terminée",
+                f"Score : {self.ph_correct}/{len(self.queue)} ({pct}%)\n\n"
+                + ("Parfait ! Passons à la phase suivante." if pct >= 80 else "Continue, la prochaine phase t'attend !"))
+            self.phase_idx += 1; self._start_phase(); return
+
+        ph        = self.phases[self.phase_idx]
+        kana, rom = self.queue[self.q_idx]
+        is_write  = ph in (2, 3)
+        is_word   = ph == 3
+
+        self.qcm_widget.setVisible(not is_write)
+        self.write_widget.setVisible(is_write)
+        self.feedback.setText(""); self.btn_next.setVisible(False)
+        self.progress.setValue(self.q_idx)
+
+        if is_word:
+            # Phase 4 : combiner 2 kana
+            if len(self.kana_list) >= 2:
+                k2, r2 = random.choice([k for k in self.kana_list if k[0] != kana])
+                self.current_kana   = kana + k2
+                self.current_romaji = rom + r2
+            else:
+                self.current_kana   = kana
+                self.current_romaji = rom
+            self.q_label.setText(self.current_kana)
+            self.write_input.clear(); self.write_input.setEnabled(True)
+            QTimer.singleShot(100, self.write_input.setFocus)
+        elif is_write:
+            self.current_kana   = kana; self.current_romaji = rom
+            self.q_label.setText(kana); self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
+            self.write_input.clear(); self.write_input.setEnabled(True)
+            QTimer.singleShot(100, self.write_input.setFocus)
+        elif ph == 0:  # kana → romaji
+            self.current_kana   = kana; self.current_romaji = rom
+            self.q_label.setText(kana); self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
+            pool    = [p for p in self.kana_list if p[0] != kana]
+            wrongs  = random.sample(pool, min(3, len(pool)))
+            choices = [rom] + [w[1] for w in wrongs]
+            while len(choices) < 4: choices.append("?")
+            random.shuffle(choices)
+            self.correct_idx = choices.index(rom)
+            for btn, c in zip(self.ans_btns, choices):
+                btn.setText(c); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+        else:  # ph == 1 : romaji → kana
+            self.current_kana   = kana; self.current_romaji = rom
+            self.q_label.setText(rom); self.q_label.setStyleSheet("font-size:44px; font-weight:bold; color:#fff;")
+            pool    = [p for p in self.kana_list if p[0] != kana]
+            wrongs  = random.sample(pool, min(3, len(pool)))
+            choices = [kana] + [w[0] for w in wrongs]
+            while len(choices) < 4: choices.append("?")
+            random.shuffle(choices)
+            self.correct_idx = choices.index(kana)
+            for btn, c in zip(self.ans_btns, choices):
+                btn.setText(c); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+                btn.setStyleSheet(BTN_ANS + "QPushButton { font-size:30px; }")
+
+    def _answer_qcm(self, idx: int):
+        ok = (idx == self.correct_idx)
+        for i, btn in enumerate(self.ans_btns):
+            btn.setEnabled(False)
+            if i == self.correct_idx:       btn.setStyleSheet(BTN_ANS_OK)
+            elif i == idx and not ok:       btn.setStyleSheet(BTN_ANS_FAIL)
+        self._process(ok)
+
+    def _answer_write(self):
+        typed = self.write_input.text().strip()
+        if not typed: return
+        self.write_input.setEnabled(False); self.btn_validate.setEnabled(False)
+        ph = self.phases[self.phase_idx]
+        if ph == 3:
+            ok = kd.check_romaji(typed, self.current_romaji)
+        else:
+            ok = kd.check_romaji(typed, self.current_romaji)
+        if not ok:
+            self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid " + RED + "; border-radius:10px;")
+        else:
+            self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid " + GREEN + "; border-radius:10px;")
+        self.btn_validate.setEnabled(True)
+        self._process(ok)
+
+    def _process(self, ok: bool):
+        self.total += 1
+        if ok:
+            self.correct += 1; self.ph_correct += 1
+            if sfx_enabled(): play_sfx("correct", sfx_vol())
+            self.feedback.setText(f"✅  Correct !  {self.current_kana} = {self.current_romaji}")
+            self.feedback.setStyleSheet(f"font-size:14px; color:{GREEN};")
+        else:
+            if sfx_enabled(): play_sfx("wrong", sfx_vol())
+            self.feedback.setText(f"❌  {self.current_kana} = {self.current_romaji}")
+            self.feedback.setStyleSheet(f"font-size:14px; color:{RED};")
+        w = len(self.queue)
+        self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
+        self.btn_next.setVisible(True)
+
+    def _next(self):
+        self.q_idx += 1
+        self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+        self._show_q()
+
+    def _show_results(self):
+        pct = round(self.correct / self.total * 100) if self.total else 0
+        QMessageBox.information(self, "🎌 Session Kana terminée",
+            f"Score final : {self.correct}/{self.total} ({pct}%)\n\n"
+            + ("Parfait ! Tu maîtrises ces kana ! 🏆" if pct>=90 else
+               "Très bien ! Continue à pratiquer ! 📚" if pct>=70 else
+               "Reviens demain pour consolider ! 💪"))
+        self.session_done.emit()
+
+
+class KanaQuizWidget(QWidget):
+    """Onglet Quiz Kana complet avec sélection + session."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.stack   = QStackedWidget()
+        self.session = None
+        lay = QVBoxLayout(self); lay.setContentsMargins(0,0,0,0)
+        lay.addWidget(self.stack)
+        self._build_selection()
+        self.stack.setCurrentIndex(0)
+
+    def _build_selection(self):
+        sel_w = QWidget()
+        root  = QVBoxLayout(sel_w)
+        root.setSpacing(14); root.setContentsMargins(20,16,20,16)
+
+        t = QLabel("🔤  Quiz Kana — Style Kana.pro")
+        t.setObjectName("title"); root.addWidget(t)
         root.addWidget(h_sep())
 
-        # Barre de filtres
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
+        # Script tabs
+        script_tabs = QTabWidget(); script_tabs.setMaximumHeight(460)
+        scroll_h = QScrollArea(); scroll_h.setWidgetResizable(True); scroll_h.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_k = QScrollArea(); scroll_k.setWidgetResizable(True); scroll_k.setFrameShape(QFrame.Shape.NoFrame)
+        self.sel_h = KanaGroupSelector("hiragana"); scroll_h.setWidget(self.sel_h)
+        self.sel_k = KanaGroupSelector("katakana"); scroll_k.setWidget(self.sel_k)
+        script_tabs.addTab(scroll_h, "  ひ  Hiragana  ")
+        script_tabs.addTab(scroll_k, "  カ  Katakana  ")
+        root.addWidget(script_tabs)
+        self.script_tabs = script_tabs
 
+        # Phases à activer
+        ph_box = QGroupBox("Phases d'entraînement")
+        ph_lay = QHBoxLayout(ph_box)
+        self.phase_checks = []
+        for i, (ph, desc) in enumerate(KanaQuizSession.PHASES):
+            chk = QCheckBox(f"{ph}")
+            chk.setToolTip(desc); chk.setChecked(i < 2)
+            self.phase_checks.append(chk); ph_lay.addWidget(chk)
+        root.addWidget(ph_box)
+
+        self.start_btn = accent_btn("▶  Démarrer le quiz Kana")
+        self.start_btn.clicked.connect(self._start_session)
+        root.addWidget(self.start_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        self.info_kana = QLabel("")
+        self.info_kana.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
+        self.info_kana.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.sel_h.selection_changed.connect(self._update_kana_count)
+        self.sel_k.selection_changed.connect(self._update_kana_count)
+        root.addWidget(self.info_kana)
+        root.addStretch()
+
+        self.stack.addWidget(sel_w)
+
+    def _update_kana_count(self):
+        script = "hiragana" if self.script_tabs.currentIndex() == 0 else "katakana"
+        sel    = self.sel_h if script == "hiragana" else self.sel_k
+        n = len(sel.get_selected_kana())
+        self.info_kana.setText(f"{n} kana sélectionné(s)")
+
+    def _start_session(self):
+        script  = "hiragana" if self.script_tabs.currentIndex() == 0 else "katakana"
+        sel     = self.sel_h if script == "hiragana" else self.sel_k
+        kana    = sel.get_selected_kana()
+        phases  = [i for i, chk in enumerate(self.phase_checks) if chk.isChecked()]
+        if not kana:
+            QMessageBox.warning(self, "Aucun kana", "Sélectionnez au moins un groupe de kana.")
+            return
+        if not phases:
+            QMessageBox.warning(self, "Aucune phase", "Cochez au moins une phase d'entraînement.")
+            return
+        if self.session:
+            self.stack.removeWidget(self.session); self.session.deleteLater()
+        self.session = KanaQuizSession(kana, phases)
+        self.session.session_done.connect(lambda: self.stack.setCurrentIndex(0))
+        self.stack.addWidget(self.session)
+        self.stack.setCurrentWidget(self.session)
+
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# KANJI API (kanjiapi.dev)
+# ══════════════════════════════════════════════════════════════════════════════
+
+JLPT_LEVELS = ["N5","N4","N3","N2","N1"]
+
+class KanjiApiThread(QThread):
+    result_ready = pyqtSignal(dict)
+    error        = pyqtSignal(str)
+
+    def __init__(self, url: str, parent=None):
+        super().__init__(parent); self.url = url
+
+    def run(self):
+        try:
+            req = urllib_request.Request(self.url, headers={"User-Agent":"JapaneseFlashcard/2.0"})
+            with urllib_request.urlopen(req, timeout=6) as resp:
+                self.result_ready.emit(json.loads(resp.read().decode()))
+        except Exception as e:
+            self.error.emit(str(e))
+
+
+class KanjiWidget(QWidget):
+    """Onglet Kanji JLPT via kanjiapi.dev."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.kanji_list: list[str] = []
+        self.cur_idx    = 0
+        self._api_thread= None
+        self._tts       = None
+        self._build()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setSpacing(14); root.setContentsMargins(20,16,20,16)
+
+        t = QLabel("🈯  Kanji JLPT (kanjiapi.dev)")
+        t.setObjectName("title"); root.addWidget(t); root.addWidget(h_sep())
+
+        # Config
+        cfg_row = QHBoxLayout()
+        self.level_cb = QComboBox()
+        self.level_cb.addItems(JLPT_LEVELS)
+        self.level_cb.setFixedWidth(100)
+        cfg_row.addWidget(QLabel("Niveau JLPT :"))
+        cfg_row.addWidget(self.level_cb)
+        btn_load = accent_btn("📥 Charger", ACCENT2)
+        btn_load.clicked.connect(self._load_level)
+        cfg_row.addWidget(btn_load)
+        cfg_row.addStretch()
+        root.addLayout(cfg_row)
+
+        self.status_lbl = QLabel("Sélectionnez un niveau et cliquez Charger.")
+        self.status_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
+        root.addWidget(self.status_lbl)
+
+        # Navigation
+        nav = QHBoxLayout()
+        self.btn_prev = QPushButton("← Précédent"); self.btn_prev.setEnabled(False)
+        self.btn_prev.clicked.connect(self._prev)
+        self.idx_lbl  = QLabel("—"); self.idx_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.idx_lbl.setStyleSheet(f"color:{TEXT_DIM};")
+        self.btn_next = QPushButton("Suivant →"); self.btn_next.setEnabled(False)
+        self.btn_next.clicked.connect(self._next_k)
+        nav.addWidget(self.btn_prev); nav.addStretch()
+        nav.addWidget(self.idx_lbl); nav.addStretch()
+        nav.addWidget(self.btn_next)
+        root.addLayout(nav)
+
+        # Carte kanji
+        self.kanji_card = card_frame(glow=True)
+        self.kanji_card.setMinimumHeight(380)
+        kl = QVBoxLayout(self.kanji_card); kl.setAlignment(Qt.AlignmentFlag.AlignCenter); kl.setSpacing(12)
+
+        self.kanji_char = QLabel("—")
+        self.kanji_char.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.kanji_char.setStyleSheet("font-size:100px; font-weight:bold; color:#fff;")
+        kl.addWidget(self.kanji_char)
+
+        self.stroke_lbl = QLabel("")
+        self.stroke_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.stroke_lbl.setStyleSheet(f"font-size:13px; color:{TEXT_DIM};")
+        kl.addWidget(self.stroke_lbl)
+
+        kl.addWidget(h_sep())
+
+        readings_row = QHBoxLayout()
+        for attr, title, color in [
+            ("onyomi_lbl",  "音読み Onyomi",  ACCENT2),
+            ("kunyomi_lbl", "訓読み Kunyomi", ACCENT),
+        ]:
+            box = QGroupBox(title); box.setStyleSheet(f"QGroupBox::title {{ color:{color}; }}")
+            bl  = QVBoxLayout(box)
+            lbl_w = QLabel("—")
+            lbl_w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_w.setStyleSheet("font-size:20px; font-weight:bold;")
+            lbl_w.setWordWrap(True)
+            bl.addWidget(lbl_w); setattr(self, attr, lbl_w)
+            readings_row.addWidget(box)
+        kl.addLayout(readings_row)
+
+        self.meanings_lbl = QLabel("—")
+        self.meanings_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.meanings_lbl.setStyleSheet("font-size:17px;")
+        self.meanings_lbl.setWordWrap(True)
+        kl.addWidget(self.meanings_lbl)
+
+        # TTS
+        btn_tts_k = QPushButton("🔊 Écouter")
+        btn_tts_k.setFixedWidth(130)
+        btn_tts_k.clicked.connect(self._play_tts)
+        kl.addWidget(btn_tts_k, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        root.addWidget(self.kanji_card)
+        root.addStretch()
+
+    def _load_level(self):
+        lvl = self.level_cb.currentText().lower()
+        self.status_lbl.setText(f"Chargement des kanji {lvl.upper()}…")
+        t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{lvl}")
+        t.result_ready.connect(self._on_list)
+        t.error.connect(lambda e: self.status_lbl.setText(f"Erreur réseau : {e}"))
+        self._api_thread = t; t.start()
+
+    def _on_list(self, data):
+        self.kanji_list = data if isinstance(data, list) else []
+        random.shuffle(self.kanji_list)
+        self.cur_idx = 0
+        lvl = self.level_cb.currentText()
+        self.status_lbl.setText(f"{len(self.kanji_list)} kanji {lvl} chargés.")
+        self.btn_prev.setEnabled(True); self.btn_next.setEnabled(True)
+        self._show_kanji()
+
+    def _show_kanji(self):
+        if not self.kanji_list: return
+        kanji = self.kanji_list[self.cur_idx]
+        self.idx_lbl.setText(f"{self.cur_idx+1} / {len(self.kanji_list)}")
+        self.kanji_char.setText("⏳")
+        self.onyomi_lbl.setText("…"); self.kunyomi_lbl.setText("…")
+        self.meanings_lbl.setText("…"); self.stroke_lbl.setText("")
+        t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{kanji}")
+        t.result_ready.connect(self._on_kanji)
+        t.error.connect(lambda e: self.kanji_char.setText("❌"))
+        self._api_thread = t; t.start()
+
+    def _on_kanji(self, d: dict):
+        self.kanji_char.setText(d.get("kanji","?"))
+        on  = "、".join(d.get("on_readings",[])) or "—"
+        kun = "、".join(d.get("kun_readings",[])) or "—"
+        self.onyomi_lbl.setText(on); self.kunyomi_lbl.setText(kun)
+        meanings = " / ".join(d.get("meanings",[])[:5]) or "—"
+        self.meanings_lbl.setText(meanings)
+        sc = d.get("stroke_count")
+        self.stroke_lbl.setText(f"✏️ {sc} traits" if sc else "")
+
+    def _prev(self):
+        if self.kanji_list and self.cur_idx > 0:
+            self.cur_idx -= 1; self._show_kanji()
+
+    def _next_k(self):
+        if self.kanji_list and self.cur_idx < len(self.kanji_list)-1:
+            self.cur_idx += 1; self._show_kanji()
+
+    def _play_tts(self):
+        kanji = self.kanji_char.text()
+        if kanji in ("—","❌","⏳"): return
+        if self._tts and self._tts.isRunning(): return
+        self._tts = TTSThread(kanji, tts_vol())
+        self._tts.start()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ONGLET MES CARTES (CRUD + TTS + Focus)
+# ══════════════════════════════════════════════════════════════════════════════
+
+class EditWordDialog(QDialog):
+    """Dialogue d'ajout / modification d'une carte."""
+    def __init__(self, word=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Modifier la carte" if word else "Ajouter une carte")
+        self.setMinimumWidth(480); self.setModal(True)
+        lay = QFormLayout(self); lay.setSpacing(12); lay.setContentsMargins(20,20,20,20)
+
+        def inp(text=""):
+            l = QLineEdit(text); l.setMinimumWidth(300); return l
+
+        self.f_kana  = inp(word["kana"]        if word else "")
+        self.f_kanji = inp(word["kanji"]       if word else "")
+        self.f_romaji= inp(word["romaji"]      if word else "")
+        self.f_trad  = inp(word["traduction"]  if word else "")
+        self.f_fam   = inp(word["famille"]     if word else "")
+        self.f_sens  = inp(word["sens_exemple"]if word else "")
+
+        for label, field, required in [
+            ("Kana *",         self.f_kana,  True),
+            ("Kanji",          self.f_kanji, False),
+            ("Romaji",         self.f_romaji,False),
+            ("Traduction *",   self.f_trad,  True),
+            ("Famille / Type", self.f_fam,   False),
+            ("Sens / Exemple", self.f_sens,  False),
+        ]:
+            lbl = QLabel(label)
+            if required: lbl.setStyleSheet(f"color:{ACCENT};")
+            lay.addRow(lbl, field)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(self._validate)
+        btns.rejected.connect(self.reject)
+        lay.addRow(btns)
+
+    def _validate(self):
+        if not self.f_kana.text().strip() or not self.f_trad.text().strip():
+            QMessageBox.warning(self, "Champs requis", "Kana et Traduction sont obligatoires.")
+            return
+        self.accept()
+
+    def values(self) -> dict:
+        return {
+            "kana":         self.f_kana.text().strip(),
+            "kanji":        self.f_kanji.text().strip(),
+            "romaji":       self.f_romaji.text().strip(),
+            "traduction":   self.f_trad.text().strip(),
+            "famille":      self.f_fam.text().strip() or "Autre",
+            "sens_exemple": self.f_sens.text().strip(),
+        }
+
+
+class LevelPickerDialog(QDialog):
+    def __init__(self, word_id: int, current: int, parent=None):
+        super().__init__(parent)
+        self.word_id = word_id
+        self.setWindowTitle("Modifier le niveau"); self.setModal(True); self.setMinimumWidth(280)
+        lay = QVBoxLayout(self); lay.setSpacing(12); lay.setContentsMargins(20,20,20,20)
+        lay.addWidget(QLabel(f"Niveau actuel : {current} — {db.LEVEL_NAMES[current]}"))
+        self.combo = QComboBox()
+        for lvl, name in db.LEVEL_NAMES.items():
+            self.combo.addItem(f"Niveau {lvl} — {name}", lvl)
+        self.combo.setCurrentIndex(current); lay.addWidget(self.combo)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(self._apply); btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+    def _apply(self):
+        db.set_word_level(self.word_id, self.combo.currentData()); self.accept()
+
+
+class CardsWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent); self._build(); self.refresh()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16,16,16,16); root.setSpacing(10)
+
+        # Titre + bouton Ajouter
+        title_row = QHBoxLayout()
+        t = QLabel("📚  Mes Cartes"); t.setObjectName("title")
+        title_row.addWidget(t); title_row.addStretch()
+        btn_add = accent_btn("＋  Ajouter", ACCENT2)
+        btn_add.clicked.connect(self._add_word)
+        title_row.addWidget(btn_add)
+        root.addLayout(title_row); root.addWidget(h_sep())
+
+        # Barre filtres
+        bar = QHBoxLayout(); bar.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("🔍  Rechercher kana, kanji, traduction…")
-        self.search.setMinimumWidth(250)
-        self.search.textChanged.connect(self.refresh)
+        self.search.setPlaceholderText("🔍  Kana, kanji, traduction…")
+        self.search.setMinimumWidth(240); self.search.textChanged.connect(self.refresh)
         bar.addWidget(self.search, 2)
-
-        self.fam_cb = QComboBox()
-        self.fam_cb.setMinimumWidth(160)
-        self.fam_cb.currentTextChanged.connect(self.refresh)
-        bar.addWidget(self.fam_cb, 1)
-
+        self.fam_cb = QComboBox(); self.fam_cb.setMinimumWidth(150)
+        self.fam_cb.currentTextChanged.connect(self.refresh); bar.addWidget(self.fam_cb, 1)
         self.level_cb = QComboBox()
         self.level_cb.addItem("Tous les niveaux")
         for lvl, name in db.LEVEL_NAMES.items():
-            self.level_cb.addItem(f"Niveau {lvl} – {name}", lvl)
-        self.level_cb.currentIndexChanged.connect(self.refresh)
-        bar.addWidget(self.level_cb, 1)
-
+            self.level_cb.addItem(f"Niv. {lvl} — {name}", lvl)
+        self.level_cb.currentIndexChanged.connect(self.refresh); bar.addWidget(self.level_cb, 1)
+        self.focus_chk = QCheckBox("⭐ Focus seulement")
+        self.focus_chk.stateChanged.connect(self.refresh); bar.addWidget(self.focus_chk)
         self.count_lbl = QLabel("")
-        self.count_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
-        bar.addWidget(self.count_lbl)
-
+        self.count_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;"); bar.addWidget(self.count_lbl)
         root.addLayout(bar)
 
         # Table
-        self.table = QTableWidget()
-        self.table.setColumnCount(7)
-        self.table.setHorizontalHeaderLabels(
-            ["Kana", "Kanji", "Romaji", "Traduction", "Famille", "Niveau", "Actions"]
-        )
+        self.table = QTableWidget(); self.table.setColumnCount(8)
+        self.table.setHorizontalHeaderLabels(["Kana","Kanji","Romaji","Traduction","Famille","Niveau","⭐","Actions"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.doubleClicked.connect(self._on_double_click)
         hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        #for i, mode in [(0,2),(1,2),(2,2),(3,0),(4,2),(5,2),(6,2),(7,2)]:
+        #    hh.setSectionResizeMode(i, QHeaderView.ResizeMode(mode))
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents) # Kana
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents) # Kanji
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents) # Romaji
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)          # Traduction (prend l'espace vide restant)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents) # Famille
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents) # Niveau
+        hh.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents) # ⭐ Focus
+        hh.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents) # Actions
         root.addWidget(self.table)
 
     def _refresh_familles(self):
         prev = self.fam_cb.currentText()
-        self.fam_cb.blockSignals(True)
-        self.fam_cb.clear()
+        self.fam_cb.blockSignals(True); self.fam_cb.clear()
         self.fam_cb.addItem("Toutes les familles")
-        for f in db.get_familles():
-            self.fam_cb.addItem(f)
+        for f in db.get_familles(): self.fam_cb.addItem(f)
         idx = self.fam_cb.findText(prev)
-        if idx >= 0:
-            self.fam_cb.setCurrentIndex(idx)
+        if idx >= 0: self.fam_cb.setCurrentIndex(idx)
         self.fam_cb.blockSignals(False)
 
     def refresh(self):
         self._refresh_familles()
-        fam_text = self.fam_cb.currentText()
-        famille  = None if fam_text.startswith("Toutes") else fam_text
-        search   = self.search.text().strip()
-        words    = db.get_all_words(famille=famille, search=search or None)
-
-        # Filtre niveau
-        lvl_idx = self.level_cb.currentIndex()
-        if lvl_idx > 0:
-            lvl_val = self.level_cb.itemData(lvl_idx)
-            words   = [w for w in words if w["niveau_maitrise"] == lvl_val]
-
+        fam   = self.fam_cb.currentText()
+        fam   = None if fam.startswith("Toutes") else fam
+        search= self.search.text().strip() or None
+        lvl   = self.level_cb.itemData(self.level_cb.currentIndex()) if self.level_cb.currentIndex() > 0 else None
+        focus = self.focus_chk.isChecked()
+        words = db.get_all_words(famille=fam, search=search, level=lvl, focus_only=focus)
         self.count_lbl.setText(f"{len(words)} mot(s)")
         self.table.setRowCount(len(words))
 
         for r, w in enumerate(words):
             self.table.setRowHeight(r, 42)
-            level = w["niveau_maitrise"]
-            color = LEVEL_COLORS[min(level, 5)]
+            lvl_c = LEVEL_COLORS[min(w["niveau_maitrise"],5)]
 
             def cell(text):
                 item = QTableWidgetItem(str(text) if text else "")
@@ -775,390 +1494,485 @@ class CardsWidget(QWidget):
             self.table.setItem(r, 2, cell(w["romaji"]))
             self.table.setItem(r, 3, cell(w["traduction"]))
             self.table.setItem(r, 4, cell(w["famille"]))
-
-            lvl_item = QTableWidgetItem(f"  {level} – {db.LEVEL_NAMES[level]}")
-            lvl_item.setForeground(QColor(color))
+            lvl_item = QTableWidgetItem(f" {w['niveau_maitrise']} — {db.LEVEL_NAMES[w['niveau_maitrise']]}")
+            lvl_item.setForeground(QColor(lvl_c))
             lvl_item.setFlags(lvl_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(r, 5, lvl_item)
+            focus_item = QTableWidgetItem("⭐" if w["focus"] else "")
+            focus_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            focus_item.setFlags(focus_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(r, 6, focus_item)
 
-            # Boutons actions dans la cellule
-            action_w = QWidget()
-            aw_lay   = QHBoxLayout(action_w)
-            aw_lay.setContentsMargins(4, 2, 4, 2)
-            aw_lay.setSpacing(4)
+            # Actions
+            aw = QWidget(); al = QHBoxLayout(aw); al.setContentsMargins(4,2,4,2); al.setSpacing(4)
 
-            def make_reset(wid):
+            def mk_edit(wid):
                 def f():
-                    db.set_word_level(wid, 0)
-                    self.refresh()
+                    word_data = db.get_word_by_id(wid)
+                    dlg = EditWordDialog(word_data, self)
+                    if dlg.exec() == QDialog.DialogCode.Accepted:
+                        v = dlg.values()
+                        db.update_word(wid, v["kana"],v["traduction"],v["kanji"],v["romaji"],v["famille"],v["sens_exemple"])
+                        self.refresh()
                 return f
 
-            def make_master(wid):
-                def f():
-                    db.set_word_level(wid, 5)
-                    self.refresh()
+            def mk_focus(wid):
+                def f(): db.toggle_focus(wid); self.refresh()
                 return f
 
-            def make_level_picker(wid, current):
-                def f():
-                    dlg = LevelPickerDialog(wid, current, self)
-                    dlg.level_changed.connect(lambda: self.refresh())
-                    dlg.exec()
+            def mk_reset(wid):
+                def f(): db.set_word_level(wid,0); self.refresh()
                 return f
 
-            btn_r = QPushButton("↩ Reset")
-            btn_r.setFixedHeight(26)
-            btn_r.setStyleSheet(f"background-color:{RED}33; color:{RED}; font-size:12px; padding:2px 6px;")
-            btn_r.clicked.connect(make_reset(w["id"]))
+            def mk_delete(wid):
+                def f():
+                    if QMessageBox.question(self,"Supprimer ?","Supprimer définitivement cette carte ?",
+                                            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+                        db.delete_word(wid); self.refresh()
+                return f
 
-            btn_m = QPushButton("⭐ Maître")
-            btn_m.setFixedHeight(26)
-            btn_m.setStyleSheet(f"background-color:{GREEN}33; color:{GREEN}; font-size:12px; padding:2px 6px;")
-            btn_m.clicked.connect(make_master(w["id"]))
+            def mk_tts(wid):
+                def f():
+                    # Si un son joue déjà, on ignore le clic pour éviter un crash
+                    if hasattr(self, 'tts_thread') and self.tts_thread and self.tts_thread.isRunning():
+                        return
+                        
+                    w2 = db.get_word_by_id(wid)
+                    text = w2["kana"] or w2["kanji"] if w2 else ""
+                    if text:
+                        # On attache le thread à "self" !
+                        self.tts_thread = TTSThread(text, tts_vol())
+                        self.tts_thread.start()
+                return f
 
-            btn_e = QPushButton("✎")
-            btn_e.setFixedSize(26, 26)
-            btn_e.setStyleSheet(f"background-color:{BG3}; font-size:13px; padding:0;")
-            btn_e.clicked.connect(make_level_picker(w["id"], level))
+            for label, func, col, small_col in [
+                ("✎", mk_edit(w["id"]),   BG4,            False),
+                ("⭐",mk_focus(w["id"]), "#2a2a4a",       False),
+                ("↩", mk_reset(w["id"]),  RED+"33",       False),
+                ("🔊",mk_tts(w["id"]),    BG3,            False),
+                ("✕", mk_delete(w["id"]), "#3a0d0d",      False),
+            ]:
+                b = QPushButton(label); b.setFixedSize(28,28)
+                b.setStyleSheet(f"background:{col}; font-size:13px; border-radius:6px; padding:0;")
+                b.clicked.connect(func); al.addWidget(b)
 
-            for b in (btn_r, btn_m, btn_e):
-                aw_lay.addWidget(b)
+            self.table.setCellWidget(r, 7, aw)
 
-            self.table.setCellWidget(r, 6, action_w)
+    def _add_word(self):
+        dlg = EditWordDialog(parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            v = dlg.values()
+            db.add_word(v["kana"],v["traduction"],v["kanji"],v["romaji"],v["famille"],v["sens_exemple"])
+            self.refresh()
 
+    def _on_double_click(self, index):
+        row = index.row()
+        item0 = self.table.item(row, 0)
+        if not item0: return
+        words = db.get_all_words(search=item0.text())
+        if not words: return
+        wid = None
+        # Try to match
+        trad_item = self.table.item(row, 3)
+        trad = trad_item.text() if trad_item else ""
+        for w in words:
+            if w["kana"] == item0.text() and w["traduction"] == trad:
+                wid = w["id"]; break
+        if not wid and words: wid = words[0]["id"]
+        if wid:
+            word_data = db.get_word_by_id(wid)
+            dlg = EditWordDialog(word_data, self)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                v = dlg.values()
+                db.update_word(wid,v["kana"],v["traduction"],v["kanji"],v["romaji"],v["famille"],v["sens_exemple"])
+                self.refresh()
 
-class LevelPickerDialog(QDialog):
-    level_changed = pyqtSignal()
-
-    def __init__(self, word_id: int, current: int, parent=None):
-        super().__init__(parent)
-        self.word_id = word_id
-        self.setWindowTitle("Modifier le niveau")
-        self.setModal(True)
-        self.setMinimumWidth(300)
-
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"Niveau actuel : {current} – {db.LEVEL_NAMES[current]}"))
-        lay.addWidget(h_sep())
-
-        self.combo = QComboBox()
-        for lvl, name in db.LEVEL_NAMES.items():
-            self.combo.addItem(f"Niveau {lvl} – {name}", lvl)
-        self.combo.setCurrentIndex(current)
-        lay.addWidget(self.combo)
-
-        btns = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        btns.accepted.connect(self._apply)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
-
-    def _apply(self):
-        db.set_word_level(self.word_id, self.combo.currentData())
-        self.level_changed.emit()
-        self.accept()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# ONGLET : STATISTIQUES
+# ONGLET STATISTIQUES (heatmap + drill-down)
 # ══════════════════════════════════════════════════════════════════════════════
 
-class BarChart(QWidget):
-    """Mini graphique en barres dessiné avec QPainter."""
+class ActivityHeatmap(QWidget):
+    """Heatmap d'activité façon GitHub (7 colonnes = jours, N lignes = semaines)."""
 
-    def __init__(self, data: list[tuple], colors: list, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.data   = data    # [(label, value), ...]
-        self.colors = colors
-        self.setMinimumHeight(160)
+        self.activity: dict[str,int] = {}
+        self.setMinimumHeight(120)
+
+    def set_data(self, activity: dict[str,int]):
+        self.activity = activity; self.update()
 
     def paintEvent(self, event):
-        if not self.data:
-            return
-        p  = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h   = self.width(), self.height()
-        pad    = 30
-        max_v  = max(v for _, v in self.data) or 1
-        bar_w  = (w - 2 * pad) / len(self.data) - 6
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h  = self.width(), self.height()
+        cols  = 8   # weeks shown
+        rows  = 7
+        pad   = 4
+        cell  = min((w - 60) // cols, (h - 20) // rows) - pad
 
-        for i, (label, val) in enumerate(self.data):
-            x    = pad + i * ((w - 2 * pad) / len(self.data))
-            bar_h= (val / max_v) * (h - pad - 40)
-            y    = h - pad - bar_h
+        today = datetime.now().date()
+        # align to Sunday
+        start = today - timedelta(days=today.weekday()+1 + (cols-1)*7)
+        max_v = max(self.activity.values(), default=1)
 
-            col = QColor(self.colors[i % len(self.colors)])
-            p.setBrush(QBrush(col))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(int(x), int(y), int(bar_w), int(bar_h), 4, 4)
+        p.setFont(QFont("Arial",9))
+        for c in range(cols):
+            for r in range(rows):
+                date = start + timedelta(days=c*7+r)
+                val  = self.activity.get(date.strftime("%Y-%m-%d"), 0)
+                x    = 50 + c*(cell+pad)
+                y    = 10 + r*(cell+pad)
+                if date > today:
+                    p.setBrush(QBrush(QColor("#1a1a2e")))
+                elif val == 0:
+                    p.setBrush(QBrush(QColor("#1e1e3a")))
+                else:
+                    intensity = min(val/max(max_v,1), 1.0)
+                    r2 = int(67 + intensity*(0x43-67))
+                    g2 = int(201 + intensity*(0xc9-201)) if intensity > 0 else 67
+                    b2 = int(110 + intensity*(0x6e-110))
+                    p.setBrush(QBrush(QColor(r2,g2,b2)))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(x, y, cell, cell, 2, 2)
+                if date == today:
+                    p.setPen(QPen(QColor(ACCENT), 1.5))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawRoundedRect(x,y,cell,cell,2,2)
 
-            # Valeur au-dessus
-            p.setPen(QPen(QColor(TEXT)))
-            p.setFont(QFont("Arial", 10))
-            p.drawText(int(x), int(y) - 4, int(bar_w), 20,
-                       Qt.AlignmentFlag.AlignCenter, str(val))
-
-            # Label en bas
-            p.setFont(QFont("Arial", 9))
-            p.drawText(int(x), h - pad + 2, int(bar_w), pad,
-                       Qt.AlignmentFlag.AlignCenter, str(label))
-
+        # Jours labels
+        days_abbr = ["Lu","Ma","Me","Je","Ve","Sa","Di"]
+        p.setPen(QPen(QColor(TEXT_DIM))); p.setFont(QFont("Arial",8))
+        for r in range(7):
+            y = 10 + r*(cell+pad) + cell//2 + 4
+            p.drawText(QRect(0, y-10, 46, 20), Qt.AlignmentFlag.AlignRight, days_abbr[r])
         p.end()
+
+
+class BarChart(QWidget):
+    def __init__(self, data: list[tuple], colors: list, parent=None):
+        super().__init__(parent)
+        self.data = data; self.colors = colors
+        self.setMinimumHeight(170)
+
+    def paintEvent(self, e):
+        if not self.data: return
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h    = self.width(), self.height()
+        pad     = 32
+        max_v   = max(v for _,v in self.data) or 1
+        bar_w   = (w - 2*pad) / len(self.data) - 6
+
+        for i,(label,val) in enumerate(self.data):
+            x     = pad + i*((w-2*pad)/len(self.data))
+            bar_h = (val/max_v)*(h - pad - 44)
+            y     = h - pad - bar_h
+            col   = QColor(self.colors[i % len(self.colors)])
+            p.setBrush(QBrush(col)); p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(int(x),int(y),int(bar_w),int(bar_h),4,4)
+            p.setPen(QPen(QColor(TEXT))); p.setFont(QFont("Arial",9))
+            p.drawText(int(x),int(y)-4,int(bar_w),18,Qt.AlignmentFlag.AlignCenter,str(val))
+            p.setFont(QFont("Arial",8))
+            p.drawText(int(x),h-pad+4,int(bar_w),pad,Qt.AlignmentFlag.AlignCenter,str(label))
+        p.end()
+
+
+class SessionDetailDialog(QDialog):
+    """Affiche le détail d'une session (mots réussis / ratés)."""
+    def __init__(self, session_id: int, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Détail de la session")
+        self.setMinimumSize(600, 440); self.setModal(True)
+        lay = QVBoxLayout(self); lay.setSpacing(10); lay.setContentsMargins(16,16,16,16)
+
+        details = db.get_session_details(session_id)
+        ok  = [d for d in details if d["correct"]]
+        ko  = [d for d in details if not d["correct"]]
+
+        tab = QTabWidget()
+        for label, items, color in [
+            (f"✅ Réussis ({len(ok)})",   ok, GREEN),
+            (f"❌ Ratés ({len(ko)})",     ko, RED),
+        ]:
+            w = QTableWidget(len(items), 4)
+            w.setHorizontalHeaderLabels(["Kana","Kanji","Traduction","Famille"])
+            w.verticalHeader().setVisible(False)
+            w.horizontalHeader().setStretchLastSection(True)
+            w.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            for r, d in enumerate(items):
+                for c, key in enumerate(["kana","kanji","traduction","famille"]):
+                    w.setItem(r,c,QTableWidgetItem(d.get(key,"")))
+            tab.addTab(w, label)
+
+        lay.addWidget(tab)
+        close_btn = accent_btn("Fermer"); close_btn.clicked.connect(self.accept)
+        lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
 
 class StatsWidget(QWidget):
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self._build()
+        super().__init__(parent); self._build()
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(10)
-
-        t = QLabel("📊  Statistiques")
-        t.setObjectName("title")
-        root.addWidget(t)
+        root.setContentsMargins(16,16,16,16); root.setSpacing(10)
+        t = QLabel("📊  Statistiques"); t.setObjectName("title"); root.addWidget(t)
         root.addWidget(h_sep())
-
-        # Scroll
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        inner = QWidget()
-        self.inner_lay = QVBoxLayout(inner)
-        self.inner_lay.setSpacing(16)
-        scroll.setWidget(inner)
-        root.addWidget(scroll)
-
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inner  = QWidget(); self.inner_lay = QVBoxLayout(inner); self.inner_lay.setSpacing(18)
+        scroll.setWidget(inner); root.addWidget(scroll)
         self.refresh()
 
     def refresh(self):
-        # Vider l'inner layout
         while self.inner_lay.count():
             item = self.inner_lay.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            if item.widget(): item.widget().deleteLater()
 
         stats = db.get_stats()
-        total = stats["total"]
-        due   = stats["due_today"]
-        by_lvl= stats["by_level"]
-        by_fam= stats["by_famille"]
-        sess  = stats["sessions"]
+        total = stats["total"]; due = stats["due_today"]
+        by_lvl= stats["by_level"]; by_fam = stats["by_famille"]
+        sess  = stats["sessions"]; focus_c= stats["focus_count"]
 
         # ── KPIs ──────────────────────────────────────────────────────────────
-        kpi_row = QHBoxLayout()
-        mastered = sum(c for l, c in by_lvl if l == 5)
-        in_prog  = sum(c for l, c in by_lvl if 1 <= l <= 4)
-        new_     = sum(c for l, c in by_lvl if l == 0)
-
+        mastered = sum(c for l,c in by_lvl if l==5)
+        new_w    = sum(c for l,c in by_lvl if l==0)
+        kpi_row  = QHBoxLayout()
         for val, label, color in [
-            (total,    "Total mots",      ACCENT),
-            (due,      "À réviser auj.",  ORANGE),
-            (mastered, "Maîtrisés",       GREEN),
-            (new_,     "Nouveaux",        "#00bcd4"),
+            (total,    "Total",      ACCENT),
+            (due,      "À réviser", ORANGE),
+            (mastered, "Maîtrisés", GREEN),
+            (focus_c,  "⭐ Focus",  GOLD),
+            (new_w,    "Nouveaux",  ACCENT2),
         ]:
-            c = card_frame()
-            cl = QVBoxLayout(c)
-            cl.setSpacing(2)
-            v_lbl = QLabel(str(val))
-            v_lbl.setStyleSheet(f"font-size:36px; font-weight:bold; color:{color};")
-            v_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            n_lbl = QLabel(label)
-            n_lbl.setStyleSheet(f"font-size:12px; color:{TEXT_DIM};")
-            n_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cl.addWidget(v_lbl)
-            cl.addWidget(n_lbl)
-            kpi_row.addWidget(c)
+            c = card_frame(); cl = QVBoxLayout(c); cl.setSpacing(2)
+            v_l = QLabel(str(val)); v_l.setStyleSheet(f"font-size:32px; font-weight:bold; color:{color};")
+            v_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            n_l = QLabel(label); n_l.setStyleSheet(f"font-size:12px; color:{TEXT_DIM};")
+            n_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cl.addWidget(v_l); cl.addWidget(n_l); kpi_row.addWidget(c)
+        kw = QWidget(); kw.setLayout(kpi_row); self.inner_lay.addWidget(kw)
 
-        kpi_w = QWidget()
-        kpi_w.setLayout(kpi_row)
-        self.inner_lay.addWidget(kpi_w)
+        # ── Progression globale ────────────────────────────────────────────────
+        pct = round(mastered/total*100) if total else 0
+        pl  = QLabel(f"Progression globale  —  {mastered}/{total}  ({pct}%)")
+        pl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;"); self.inner_lay.addWidget(pl)
+        prog = QProgressBar(); prog.setRange(0,total or 1); prog.setValue(mastered)
+        prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22); self.inner_lay.addWidget(prog)
 
-        # ── Barre progression globale ──────────────────────────────────────────
-        pct = round(mastered / total * 100) if total else 0
-        prog_lbl = QLabel(f"Progression globale  —  {mastered}/{total} mots maîtrisés  ({pct}%)")
-        prog_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
-        prog = QProgressBar()
-        prog.setRange(0, total or 1)
-        prog.setValue(mastered)
-        prog.setFormat(f"  {pct}%")
-        prog.setFixedHeight(20)
-        self.inner_lay.addWidget(prog_lbl)
-        self.inner_lay.addWidget(prog)
+        # ── Heatmap activité ──────────────────────────────────────────────────
+        hl = QLabel("Activité (8 dernières semaines)")
+        hl.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(hl)
+        hm = ActivityHeatmap(); hm.setFixedHeight(100)
+        hm.set_data(db.get_activity_log(56)); self.inner_lay.addWidget(hm)
 
-        # ── Graphique par niveau ───────────────────────────────────────────────
-        lvl_lbl = QLabel("Distribution par niveau SRS")
-        lvl_lbl.setStyleSheet("font-size:15px; font-weight:bold;")
-        self.inner_lay.addWidget(lvl_lbl)
-
-        lvl_data_full = {l: 0 for l in range(6)}
-        for l, c in by_lvl:
-            lvl_data_full[l] = c
-        chart_lvl = BarChart(
-            [(db.LEVEL_NAMES[l], lvl_data_full[l]) for l in range(6)],
-            LEVEL_COLORS,
+        # ── Graphique niveaux ─────────────────────────────────────────────────
+        ll = QLabel("Distribution par niveau SRS")
+        ll.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(ll)
+        lvl_d = {l:0 for l in range(6)}
+        for l,c in by_lvl: lvl_d[l] = c
+        self.inner_lay.addWidget(
+            BarChart([(db.LEVEL_NAMES[l],lvl_d[l]) for l in range(6)], LEVEL_COLORS)
         )
-        self.inner_lay.addWidget(chart_lvl)
 
-        # ── Graphique par famille ──────────────────────────────────────────────
+        # ── Graphique familles ────────────────────────────────────────────────
         if by_fam:
-            fam_lbl = QLabel("Distribution par famille (Top 10)")
-            fam_lbl.setStyleSheet("font-size:15px; font-weight:bold;")
-            self.inner_lay.addWidget(fam_lbl)
-
-            chart_fam = BarChart(
-                [(f, c) for f, c in by_fam],
-                [ACCENT, ORANGE, "#ffd700", GREEN, "#00bcd4", "#9c27b0",
-                 "#ff5722", "#795548", "#607d8b", ACCENT],
+            fl = QLabel("Top familles")
+            fl.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(fl)
+            self.inner_lay.addWidget(
+                BarChart([(f,c) for f,c in by_fam],
+                         [ACCENT,ORANGE,GOLD,GREEN,ACCENT2,"#9c27b0","#ff5722","#795548","#607d8b",ACCENT])
             )
-            self.inner_lay.addWidget(chart_fam)
 
-        # ── Sessions récentes ──────────────────────────────────────────────────
+        # ── Sessions récentes ─────────────────────────────────────────────────
         if sess:
-            sess_lbl = QLabel("Sessions récentes")
-            sess_lbl.setStyleSheet("font-size:15px; font-weight:bold;")
-            self.inner_lay.addWidget(sess_lbl)
-
+            sl = QLabel("Sessions récentes (cliquez pour voir le détail)")
+            sl.setStyleSheet("font-size:15px; font-weight:bold;"); self.inner_lay.addWidget(sl)
             tbl = QTableWidget(len(sess), 5)
-            tbl.setHorizontalHeaderLabels(["Date", "Mode", "Filtre", "Questions", "Score"])
+            tbl.setHorizontalHeaderLabels(["Date","Mode","Filtre","Questions","Score"])
             tbl.verticalHeader().setVisible(False)
             tbl.horizontalHeader().setStretchLastSection(True)
             tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             tbl.setMaximumHeight(200)
+            tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
 
-            for r, s in enumerate(sess):
+            for r,s in enumerate(sess):
                 tbl.setRowHeight(r, 36)
-                date_str = s.get("date_debut", "")[:16] if s.get("date_debut") else ""
-                total_q  = s.get("total_questions", 0)
-                total_c  = s.get("total_correct", 0)
-                pct_s    = f"{round(total_c/total_q*100)}%" if total_q else "—"
+                date_s = s.get("date_debut","")[:16]
+                total_q= s.get("total_questions",0); total_c=s.get("total_correct",0)
+                pct_s  = f"{round(total_c/total_q*100)}%" if total_q else "—"
+                for c,v in enumerate([date_s, s.get("mode",""), s.get("filtre",""),
+                                       str(total_q), f"{total_c}/{total_q} ({pct_s})"]):
+                    tbl.setItem(r,c,QTableWidgetItem(v))
 
-                for col, val in enumerate([
-                    date_str, s.get("mode", ""), s.get("filtre", ""),
-                    str(total_q), f"{total_c}/{total_q} ({pct_s})"
-                ]):
-                    tbl.setItem(r, col, QTableWidgetItem(val))
+            def _show_detail(row, col, sess=sess):
+                sid = sess[row].get("id")
+                if sid:
+                    dlg = SessionDetailDialog(sid, self)
+                    dlg.exec()
 
+            tbl.cellDoubleClicked.connect(_show_detail)
             self.inner_lay.addWidget(tbl)
 
         self.inner_lay.addStretch()
 
 
+
 # ══════════════════════════════════════════════════════════════════════════════
-# ONGLET : IMPORTATION
+# ONGLET IMPORTATION
 # ══════════════════════════════════════════════════════════════════════════════
 
 class ImportWidget(QWidget):
     imported = pyqtSignal()
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self._build()
+        super().__init__(parent); self._build()
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(40, 30, 40, 30)
-        root.setSpacing(20)
+        root.setContentsMargins(40,30,40,30); root.setSpacing(18)
         root.setAlignment(Qt.AlignmentFlag.AlignTop)
-
-        t = QLabel("📥  Importer des Mots")
-        t.setObjectName("title")
-        root.addWidget(t)
+        t = QLabel("📥  Importer des Mots"); t.setObjectName("title"); root.addWidget(t)
         root.addWidget(h_sep())
 
-        # Instructions
         info = QLabel(
-            "Importez un fichier CSV ou Excel contenant vos mots japonais.\n"
-            "L'application détecte automatiquement les colonnes.\n\n"
-            "Colonnes reconnues (noms flexibles) :\n"
-            "  • kana / hiragana / katakana\n"
-            "  • kanji\n"
-            "  • romaji\n"
-            "  • traduction / translation / français\n"
-            "  • famille / type / category\n"
-            "  • sens / exemple / note"
+            "Importez un fichier CSV ou Excel (.xlsx).\n"
+            "Colonnes reconnues : kana, kanji, romaji, traduction, famille, sens/exemple\n"
+            "(noms flexibles : translation, francais, type, category…)"
         )
-        info.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px; line-height:1.6;")
-        root.addWidget(info)
-
+        info.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;"); root.addWidget(info)
         root.addWidget(h_sep())
 
-        # Sélection fichier
         file_row = QHBoxLayout()
-        self.path_lbl = QLineEdit()
-        self.path_lbl.setPlaceholderText("Aucun fichier sélectionné…")
-        self.path_lbl.setReadOnly(True)
-        file_row.addWidget(self.path_lbl)
+        self.path_lbl = QLineEdit(); self.path_lbl.setPlaceholderText("Aucun fichier sélectionné…")
+        self.path_lbl.setReadOnly(True); file_row.addWidget(self.path_lbl)
+        btn_b = QPushButton("📁  Parcourir…"); btn_b.clicked.connect(self._browse)
+        file_row.addWidget(btn_b); root.addLayout(file_row)
 
-        btn_browse = QPushButton("📁  Parcourir…")
-        btn_browse.clicked.connect(self._browse)
-        file_row.addWidget(btn_browse)
-        root.addLayout(file_row)
-
-        # Bouton import
-        self.btn_import = QPushButton("⬆  Importer")
+        self.btn_import = accent_btn("⬆  Importer")
         self.btn_import.setEnabled(False)
-        self.btn_import.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {ACCENT}; color: white;
-                font-size:16px; font-weight:bold;
-                padding:12px 40px; border-radius:9px;
-            }}
-            QPushButton:hover {{ background-color: #c73550; }}
-            QPushButton:disabled {{ background-color: #3a3a5c; color: {TEXT_DIM}; }}
-        """)
-        self.btn_import.clicked.connect(self._import)
-        root.addWidget(self.btn_import, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.btn_import.clicked.connect(self._import); root.addWidget(self.btn_import, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        # Résultat
-        self.result_lbl = QLabel("")
-        self.result_lbl.setWordWrap(True)
-        self.result_lbl.setStyleSheet("font-size:13px;")
-        root.addWidget(self.result_lbl)
+        self.result_lbl = QLabel(""); self.result_lbl.setWordWrap(True)
+        self.result_lbl.setStyleSheet("font-size:13px;"); root.addWidget(self.result_lbl)
         root.addStretch()
 
     def _browse(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Ouvrir un fichier",
-            str(Path.home()),
+            self, "Ouvrir", str(Path.home()),
             "Fichiers supportés (*.csv *.xlsx *.xls);;CSV (*.csv);;Excel (*.xlsx *.xls)"
         )
-        if path:
-            self.path_lbl.setText(path)
-            self.btn_import.setEnabled(True)
-            self.result_lbl.setText("")
+        if path: self.path_lbl.setText(path); self.btn_import.setEnabled(True); self.result_lbl.setText("")
 
     def _import(self):
         path = self.path_lbl.text()
-        if not path:
-            return
-
-        self.btn_import.setEnabled(False)
-        self.btn_import.setText("Importation…")
-
-        if path.lower().endswith((".xlsx", ".xls")):
+        if not path: return
+        self.btn_import.setEnabled(False); self.btn_import.setText("Importation…")
+        if path.lower().endswith((".xlsx",".xls")):
             added, skipped, errors = db.import_from_excel(path)
         else:
             added, skipped, errors = db.import_from_csv(path)
-
-        self.btn_import.setEnabled(True)
-        self.btn_import.setText("⬆  Importer")
-
+        self.btn_import.setEnabled(True); self.btn_import.setText("⬆  Importer")
         if errors:
-            self.result_lbl.setText("❌ Erreur :\n" + "\n".join(errors))
+            self.result_lbl.setText("❌ " + "\n".join(errors))
             self.result_lbl.setStyleSheet(f"color:{RED}; font-size:13px;")
         else:
-            self.result_lbl.setText(
-                f"✅  Terminé !\n"
-                f"   {added} mot(s) ajouté(s)\n"
-                f"   {skipped} ignoré(s) (déjà présents ou incomplets)"
-            )
+            self.result_lbl.setText(f"✅  {added} ajouté(s)  •  {skipped} ignoré(s)")
             self.result_lbl.setStyleSheet(f"color:{GREEN}; font-size:13px;")
-            if added > 0:
-                self.imported.emit()
+            if added > 0: self.imported.emit()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ONGLET PARAMÈTRES
+# ══════════════════════════════════════════════════════════════════════════════
+
+class SettingsWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.s = QSettings("JapaneseApp", "Flashcards"); self._build()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(40,30,40,30); root.setSpacing(18)
+        root.setAlignment(Qt.AlignmentFlag.AlignTop)
+        t = QLabel("⚙️  Paramètres"); t.setObjectName("title"); root.addWidget(t)
+        root.addWidget(h_sep())
+
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inner  = QWidget(); il = QVBoxLayout(inner); il.setSpacing(20)
+        scroll.setWidget(inner); root.addWidget(scroll)
+
+        # ── Sons ──────────────────────────────────────────────────────────────
+        sfx_box = QGroupBox("🔔  Sons & Effets")
+        sl = QFormLayout(sfx_box); sl.setSpacing(12)
+
+        self.sfx_chk = QCheckBox("Activer les sons (ding / buzzer)")
+        self.sfx_chk.setChecked(bool(self.s.value("sfx_enabled", True, type=bool)))
+        sl.addRow(self.sfx_chk)
+
+        self.sfx_vol = QSlider(Qt.Orientation.Horizontal)
+        self.sfx_vol.setRange(0,100); self.sfx_vol.setValue(self.s.value("sfx_volume",70,type=int))
+        self.sfx_vol_lbl = QLabel(f"{self.sfx_vol.value()}%")
+        self.sfx_vol.valueChanged.connect(lambda v: self.sfx_vol_lbl.setText(f"{v}%"))
+        row_sfx = QHBoxLayout(); row_sfx.addWidget(self.sfx_vol); row_sfx.addWidget(self.sfx_vol_lbl)
+        vol_w = QWidget(); vol_w.setLayout(row_sfx)
+        sl.addRow("Volume SFX :", vol_w)
+        il.addWidget(sfx_box)
+
+        # ── TTS ───────────────────────────────────────────────────────────────
+        tts_box = QGroupBox("🔊  Synthèse Vocale (TTS)")
+        tl = QFormLayout(tts_box); tl.setSpacing(12)
+        self.auto_tts_chk = QCheckBox("Lecture automatique après chaque réponse")
+        self.auto_tts_chk.setChecked(bool(self.s.value("auto_tts", False, type=bool)))
+        tl.addRow(self.auto_tts_chk)
+        self.tts_vol = QSlider(Qt.Orientation.Horizontal)
+        self.tts_vol.setRange(0,100); self.tts_vol.setValue(self.s.value("tts_volume",80,type=int))
+        self.tts_vol_lbl = QLabel(f"{self.tts_vol.value()}%")
+        self.tts_vol.valueChanged.connect(lambda v: self.tts_vol_lbl.setText(f"{v}%"))
+        row_tts = QHBoxLayout(); row_tts.addWidget(self.tts_vol); row_tts.addWidget(self.tts_vol_lbl)
+        tts_vw = QWidget(); tts_vw.setLayout(row_tts)
+        tl.addRow("Volume TTS :", tts_vw)
+        il.addWidget(tts_box)
+
+        # ── Timer ─────────────────────────────────────────────────────────────
+        tmr_box = QGroupBox("⏱️  Timer")
+        tm = QFormLayout(tmr_box); tm.setSpacing(12)
+        self.timer_chk = QCheckBox("Activer le timer (compte à rebours)")
+        self.timer_chk.setChecked(bool(self.s.value("timer_enabled", False, type=bool)))
+        tm.addRow(self.timer_chk)
+        self.timer_sp = QSpinBox(); self.timer_sp.setRange(3,60); self.timer_sp.setValue(self.s.value("timer_seconds",10,type=int))
+        self.timer_sp.setSuffix(" secondes")
+        tm.addRow("Durée :", self.timer_sp)
+        il.addWidget(tmr_box)
+
+        # ── Quiz direction ────────────────────────────────────────────────────
+        dir_box = QGroupBox("🔄  Mode Inverse (FR → JP)")
+        dl = QFormLayout(dir_box)
+        self.rev_cb = QComboBox()
+        self.rev_cb.addItems(["Kana uniquement","Romaji uniquement","Kana + Romaji"])
+        self.rev_cb.setCurrentIndex(self.s.value("reverse_display", 0, type=int))
+        dl.addRow("Affichage des réponses :", self.rev_cb)
+        il.addWidget(dir_box)
+
+        # ── Sauvegarde ────────────────────────────────────────────────────────
+        btn_save = accent_btn("💾  Sauvegarder", GREEN)
+        btn_save.clicked.connect(self._save)
+        il.addWidget(btn_save, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.save_lbl = QLabel(""); self.save_lbl.setStyleSheet(f"color:{GREEN}; font-size:13px;")
+        il.addWidget(self.save_lbl)
+        il.addStretch()
+
+    def _save(self):
+        self.s.setValue("sfx_enabled",  self.sfx_chk.isChecked())
+        self.s.setValue("sfx_volume",   self.sfx_vol.value())
+        self.s.setValue("auto_tts",     self.auto_tts_chk.isChecked())
+        self.s.setValue("tts_volume",   self.tts_vol.value())
+        self.s.setValue("timer_enabled",self.timer_chk.isChecked())
+        self.s.setValue("timer_seconds",self.timer_sp.value())
+        self.s.setValue("reverse_display", self.rev_cb.currentIndex())
+        self.s.sync()
+        self.save_lbl.setText("✅  Paramètres sauvegardés !")
+        QTimer.singleShot(3000, lambda: self.save_lbl.setText(""))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1168,115 +1982,58 @@ class ImportWidget(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("🎌  Japonais Flashcard")
-        self.setMinimumSize(860, 680)
-        self.resize(960, 760)
+        self.setWindowTitle("🎌  Japonais Flashcard  —  V2")
+        self.setMinimumSize(1000, 800); self.resize(1060, 860)
         self._build()
 
     def _build(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        central = QWidget(); self.setCentralWidget(central)
+        root    = QVBoxLayout(central); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
 
-        # Header
-        header = QWidget()
-        header.setFixedHeight(54)
-        header.setStyleSheet(f"background-color: {BG3};")
-        hl = QHBoxLayout(header)
-        hl.setContentsMargins(20, 0, 20, 0)
+        # ── Header ────────────────────────────────────────────────────────────
+        header = QWidget(); header.setFixedHeight(56)
+        header.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {BG3},stop:1 {BG4});")
+        hl = QHBoxLayout(header); hl.setContentsMargins(22,0,22,0)
         logo = QLabel("🎌  Japonais Flashcard")
-        logo.setStyleSheet("font-size:20px; font-weight:bold; color:#ffffff;")
-        hl.addWidget(logo)
+        logo.setStyleSheet("font-size:20px; font-weight:bold; color:#fff;"); hl.addWidget(logo)
         hl.addStretch()
-        sub = QLabel("v1.0")
-        sub.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px;")
-        hl.addWidget(sub)
-        root.addWidget(header)
+        ver = QLabel("V2.0"); ver.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px; font-weight:bold;")
+        hl.addWidget(ver); root.addWidget(header)
 
-        # Tabs
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        # ── Tabs ──────────────────────────────────────────────────────────────
+        self.tabs = QTabWidget(); self.tabs.setDocumentMode(True)
 
-        self.quiz_w   = QuizWidget()
-        self.cards_w  = CardsWidget()
-        self.stats_w  = StatsWidget()
-        self.import_w = ImportWidget()
-        self.settings_w = SettingsWidget()
+        self.quiz_w    = QuizWidget()
+        self.kana_w    = KanaQuizWidget()
+        self.kanji_w   = KanjiWidget()
+        self.cards_w   = CardsWidget()
+        self.stats_w   = StatsWidget()
+        self.import_w  = ImportWidget()
+        self.settings_w= SettingsWidget()
 
-        self.tabs.addTab(self.quiz_w,   "  🎯  Quiz  ")
-        self.tabs.addTab(self.cards_w,  "  📚  Mes Cartes  ")
-        self.tabs.addTab(self.stats_w,  "  📊  Statistiques  ")
-        self.tabs.addTab(self.import_w, "  📥  Importer  ")
-        self.tabs.addTab(self.settings_w, "  ⚙️  Paramètres  ")
+        for widget, label in [
+            (self.quiz_w,    "  🎯  Quiz  "),
+            (self.kana_w,    "  🔤  Kana  "),
+            (self.kanji_w,   "  🈯  Kanji  "),
+            (self.cards_w,   "  📚  Mes Cartes  "),
+            (self.stats_w,   "  📊  Stats  "),
+            (self.import_w,  "  📥  Importer  "),
+            (self.settings_w,"  ⚙️  Paramètres  "),
+        ]:
+            self.tabs.addTab(widget, label)
 
-        # Connecter import → refresh des autres onglets
         self.import_w.imported.connect(self._on_import)
-        self.tabs.currentChanged.connect(self._on_tab_change)
-
+        self.tabs.currentChanged.connect(self._on_tab)
         root.addWidget(self.tabs)
 
     def _on_import(self):
-        self.quiz_w.refresh()
-        self.cards_w.refresh()
-        self.stats_w.refresh()
+        self.quiz_w.refresh(); self.cards_w.refresh(); self.stats_w.refresh()
 
-    def _on_tab_change(self, idx: int):
-        if idx == 1:
-            self.cards_w.refresh()
-        elif idx == 2:
-            self.stats_w.refresh()
-        elif idx == 0:
-            self.quiz_w.refresh()
-
-# ══════════════════════════════════════════════════════════════════════════════
-# ONGLET : PARAMÈTRES
-# ══════════════════════════════════════════════════════════════════════════════
-
-class SettingsWidget(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.settings = QSettings("JapaneseApp", "Flashcards")
-        self._build()
-
-    def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(40, 30, 40, 30)
-        root.setSpacing(20)
-        root.setAlignment(Qt.AlignmentFlag.AlignTop)
-
-        t = QLabel("⚙️  Paramètres")
-        t.setObjectName("title")
-        root.addWidget(t)
-        root.addWidget(h_sep())
-
-        # Carte de paramètres
-        card = card_frame()
-        cl = QFormLayout(card)
-        cl.setContentsMargins(30, 30, 30, 30)
-        cl.setSpacing(15)
-
-        # Combo box pour le mode d'affichage Reverse
-        self.rev_display_cb = QComboBox()
-        self.rev_display_cb.addItems(["Kana uniquement", "Romaji uniquement", "Kana + Romaji"])
-        
-        # Charger la valeur sauvegardée (0 par défaut)
-        saved_idx = self.settings.value("reverse_display", 0, type=int)
-        self.rev_display_cb.setCurrentIndex(saved_idx)
-        
-        # Sauvegarder automatiquement au changement
-        self.rev_display_cb.currentIndexChanged.connect(self._save_settings)
-
-        lbl = QLabel("Affichage des réponses (Mode FR → JP) :")
-        lbl.setStyleSheet(f"color:{TEXT_DIM};")
-        cl.addRow(lbl, self.rev_display_cb)
-
-        root.addWidget(card)
-        root.addStretch()
-
-    def _save_settings(self, idx):
-        self.settings.setValue("reverse_display", idx)
+    def _on_tab(self, idx: int):
+        w = self.tabs.widget(idx)
+        if w is self.cards_w:   self.cards_w.refresh()
+        elif w is self.stats_w: self.stats_w.refresh()
+        elif w is self.quiz_w:  self.quiz_w.refresh()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1284,8 +2041,6 @@ class SettingsWidget(QWidget):
 # ══════════════════════════════════════════════════════════════════════════════
 
 def main():
-    from pathlib import Path
-
     db.init_db()
 
     app = QApplication(sys.argv)
@@ -1293,15 +2048,21 @@ def main():
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLE)
 
-    # Police avec support japonais
-    for fam in ["Noto Sans JP", "Yu Gothic", "Meiryo", "MS Gothic"]:
+    # Initialiser pygame en amont pour les SFX
+    try:
+        import pygame
+        pygame.mixer.pre_init(22050, -16, 1, 512)
+        pygame.mixer.init()
+    except Exception:
+        pass
+
+    # Police japonaise
+    for fam in ["Noto Sans JP","Yu Gothic","Meiryo","MS Gothic","Arial Unicode MS"]:
         f = QFont(fam)
         if f.exactMatch():
-            app.setFont(f)
-            break
+            app.setFont(f); break
 
-    win = MainWindow()
-    win.show()
+    win = MainWindow(); win.show()
     sys.exit(app.exec())
 
 
