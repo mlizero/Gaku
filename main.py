@@ -906,10 +906,9 @@ class QuizSessionWidget(QWidget):
 
         # Auto-TTS
         if auto_tts():
-            if ok:
-                QTimer.singleShot(1000, self._play_tts)
-            else:
-                QTimer.singleShot(1150, self._play_tts)
+            expected_cur = self.cur
+            delay = 1000 if ok else 1150
+            QTimer.singleShot(delay, lambda: self._play_tts_safe(expected_cur))
 
         self._update_progress()
         if self.is_infini and not ok:
@@ -950,6 +949,11 @@ class QuizSessionWidget(QWidget):
         self._tts_thread = TTSThread(text, tts_vol())
         self._tts_thread.error_signal.connect(lambda m: self.feedback.setText(m))
         self._tts_thread.start()
+
+    def _play_tts_safe(self, expected_index):
+        """Joue le TTS uniquement si l'utilisateur n'a pas cliqué sur Suivant entre temps."""
+        if self.cur == expected_index:
+            self._play_tts()
 
     def _end(self):
         self._timer.stop()
@@ -1373,12 +1377,11 @@ class KanaQuizSession(QWidget):
         self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
         self.btn_next.setVisible(True)
         
-        # Auto-play du TTS avec un délai de 650 millisecondes
+        # Auto-play du TTS sécurisé
         if auto_tts():
-            if ok:
-                QTimer.singleShot(1000, self._play_tts) # 1 seconde si c'est juste
-            else:
-                QTimer.singleShot(1200, self._play_tts) # 1.2 seconde si c'est faux (le son d'erreur est souvent plus long)
+            expected_idx = self.q_idx # On mémorise le numéro du kana actuel
+            delay = 1000 if ok else 1200
+            QTimer.singleShot(delay, lambda: self._play_tts_safe(expected_idx))
 
     def _next(self):
         self.q_idx += 1
@@ -1403,6 +1406,11 @@ class KanaQuizSession(QWidget):
             
         self._tts = TTSThread(self.current_kana, tts_vol())
         self._tts.start() 
+
+    def _play_tts_safe(self, expected_index):
+        """Joue le TTS uniquement si on est toujours sur la même question."""
+        if self.q_idx == expected_index:
+            self._play_tts()
 
 
 class KanaQuizWidget(QWidget):
