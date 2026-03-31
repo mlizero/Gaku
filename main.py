@@ -704,7 +704,7 @@ class QuizSessionWidget(QWidget):
         if self._timer_val <= 0:
             self._timer.stop()
             if not self.answered:
-                self._process_answer(False, self.words[self.cur])
+                self._answer(-1)
 
     def _next(self):
         self.cur += 1; self._update_progress(); self._show_q()
