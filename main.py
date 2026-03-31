@@ -178,7 +178,7 @@ QPushButton#nav_btn[active=true] {{
 BTN_ANS = f"""
     QPushButton {{
         background:{BG2}; color:{TEXT}; border:2px solid #2a2a4a;
-        border-radius:12px; padding:14px 16px; font-size:15px; text-align:left;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left;
     }}
     QPushButton:hover {{ border-color:{ACCENT2}; background:#161632; }}
     QPushButton:disabled {{ background:{BG2}; color:{TEXT}; }}
@@ -186,13 +186,13 @@ BTN_ANS = f"""
 BTN_ANS_OK = f"""
     QPushButton {{
         background:#0d3320; border:2px solid {GREEN};
-        border-radius:12px; padding:14px 16px; font-size:15px; text-align:left; color:#81c784;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left; color:#81c784;
     }}
 """
 BTN_ANS_FAIL = f"""
     QPushButton {{
         background:#3a0d0d; border:2px solid {RED};
-        border-radius:12px; padding:14px 16px; font-size:15px; text-align:left; color:#ef9a9a;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left; color:#ef9a9a;
     }}
 """
 BTN_KANA_UNSEL = f"""
@@ -266,13 +266,13 @@ class FadeAnim:
 # ══════════════════════════════════════════════════════════════════════════════
 
 _NAV_ITEMS = [
-    ("🎯", "Quiz"),
-    ("🔤", "Kana"),
-    ("🈯", "Kanji"),
-    ("📚", "Cartes"),
-    ("📊", "Stats"),
-    ("📥", "Import"),
-    ("⚙️", "Paramètres"),
+    ("🎯", "QUIZ"),
+    ("🔤", "KANA"),
+    ("🈯", "KANJI"),
+    ("📚", "CARDS"),
+    ("📊", "STATS"),
+    ("📥", "IMPORT"),
+    ("⚙️", "SETTINGS"),
 ]
 
 class SideBar(QWidget):
@@ -281,7 +281,7 @@ class SideBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("sidebar")
-        self.setFixedWidth(78)
+        self.setFixedWidth(120) 
         self._btns: list[QPushButton] = []
         self._current = -1
         self._build()
@@ -293,60 +293,77 @@ class SideBar(QWidget):
 
         # ── Logo ──────────────────────────────────────────────────────────────
         logo_w = QWidget()
-        logo_w.setFixedHeight(64)
+        logo_w.setFixedHeight(110) 
         logo_w.setStyleSheet(f"background:transparent;")
-        ll = QVBoxLayout(logo_w); ll.setContentsMargins(0,0,0,0)
+        ll = QVBoxLayout(logo_w); ll.setContentsMargins(0,15,0,10)
 
         logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
         logo_lbl  = QLabel()
         logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if logo_path.exists():
             pix = QPixmap(str(logo_path)).scaled(
-                80, 80, Qt.AspectRatioMode.KeepAspectRatio,
+                100, 100, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation
             )
             logo_lbl.setPixmap(pix)
         else:
             logo_lbl.setText("学")
-            logo_lbl.setStyleSheet(f"font-size:28px; color:{ACCENT}; font-weight:bold;")
+            logo_lbl.setStyleSheet(f"font-size:72px; color:{ACCENT}; font-weight:bold;")
         ll.addWidget(logo_lbl)
+        
         lay.addWidget(logo_w)
 
         # ── Separator ─────────────────────────────────────────────────────────
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("background:#1e1e38; max-height:1px; margin:0 8px;")
+        # Correction du margin à 20px (au lieu de 180px) pour qu'il soit visible
+        sep.setStyleSheet("background:#1e1e38; max-height:1px; margin:0 20px;")
+        lay.addSpacing(40)
         lay.addWidget(sep)
-        lay.addSpacing(6)
+        
+        # Espace supplémentaire juste après le logo
+        lay.addSpacing(20) 
 
         # ── Nav buttons ───────────────────────────────────────────────────────
         for i, (icon, label) in enumerate(_NAV_ITEMS):
-            item_w = QWidget()
-            item_w.setFixedHeight(62)
-            item_w.setStyleSheet("background:transparent;")
-            il = QVBoxLayout(item_w); il.setContentsMargins(6, 4, 6, 2); il.setSpacing(1)
-
-            btn = QPushButton(icon)
+            
+            # 1. Le bouton devient le conteneur global !
+            btn = QPushButton()
             btn.setObjectName("nav_btn")
-            btn.setFixedSize(54, 38)
+            btn.setFixedHeight(85) # La hauteur de la zone cliquable
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(label)
             btn.setCheckable(True)
             btn.clicked.connect(lambda _, idx=i: self.select(idx))
+            
+            # 2. On met un Layout DANS le bouton
+            il = QVBoxLayout(btn)
+            il.setContentsMargins(0, 10, 0, 10)
+            il.setSpacing(2)
+
+            # 3. Icône (WA_TransparentForMouseEvents évite qu'elle bloque le clic du bouton en dessous)
+            icon_lbl = QLabel(icon)
+            icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            il.addWidget(icon_lbl)
+
+            # 4. Texte (Idem, on le rend "transparent" à la souris)
+            txt_lbl = QLabel(label)
+            txt_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            txt_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            il.addWidget(txt_lbl)
+
             self._btns.append(btn)
-            il.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
-
-            lbl = QLabel(label)
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setStyleSheet(f"font-size:9px; color:{TEXT_DIM}; background:transparent;")
-            il.addWidget(lbl)
-
-            lay.addWidget(item_w)
+            lay.addWidget(btn)
+            
+            # 5. Espacement beaucoup plus prononcé entre chaque onglet
+            lay.addSpacing(15) 
 
         lay.addStretch()
 
         # ── Version ───────────────────────────────────────────────────────────
         ver = QLabel("V2")
         ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ver.setStyleSheet(f"font-size:9px; color:#2a2a4a; background:transparent;")
+        ver.setStyleSheet(f"font-size:11px; color:#2a2a4a; background:transparent;")
         lay.addWidget(ver)
 
     def select(self, idx: int):
@@ -355,26 +372,31 @@ class SideBar(QWidget):
         for i, btn in enumerate(self._btns):
             active = (i == idx)
             btn.setChecked(active)
-            btn.setProperty("active", "true" if active else "false")
-            # Force style refresh
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-            # Manual style override for clarity
+            
+            # On récupère les deux Textes (Labels) qui sont à l'intérieur du layout du bouton
+            icon_lbl = btn.layout().itemAt(0).widget()
+            txt_lbl  = btn.layout().itemAt(1).widget()
+            
             if active:
+                # Style du conteneur (Bouton)
                 btn.setStyleSheet(f"""
                     QPushButton {{
-                        background:{ACCENT}22; color:{ACCENT}; border:none;
-                        border-radius:10px; font-size:22px; padding:6px;
+                        background:{TEXT_DIM}90; border:none; border-radius:16px;
                     }}
                 """)
+                # Style du texte à l'intérieur
+                icon_lbl.setStyleSheet(f"font-size:40px; color:{ACCENT}; background:transparent;")
+                txt_lbl.setStyleSheet(f"font-size:15px; font-weight:bold; color:{ACCENT}; background:transparent;")
             else:
                 btn.setStyleSheet(f"""
                     QPushButton {{
-                        background:transparent; color:{TEXT_DIM}; border:none;
-                        border-radius:10px; font-size:22px; padding:6px;
+                        background:transparent; border:none; border-radius:16px;
                     }}
-                    QPushButton:hover {{ background:#252540; color:{TEXT}; }}
+                    QPushButton:hover {{ background:#252540; }}
                 """)
+                icon_lbl.setStyleSheet(f"font-size:36px; color:{TEXT_DIM}; background:transparent;")
+                txt_lbl.setStyleSheet(f"font-size:14px; color:{TEXT}; font-weight:bold; background:transparent;")
+                
         self._current = idx
         self.page_changed.emit(idx)
 
@@ -717,13 +739,19 @@ class QuizSessionWidget(QWidget):
         self.feedback = QLabel("")
         self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.feedback.setWordWrap(True)
-        self.feedback.setStyleSheet("font-size:13px;")
+        self.feedback.setStyleSheet("font-size:14px;")
+        self.feedback.setFixedHeight(30)
         root.addWidget(self.feedback)
 
         self.btn_next = QPushButton("Suivant  →")
         self.btn_next.setStyleSheet(
             f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;"
         )
+        
+        sp = self.btn_next.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.btn_next.setSizePolicy(sp)
+        
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self._next)
         root.addWidget(self.btn_next, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -934,16 +962,23 @@ class QuizSessionWidget(QWidget):
 
     def _animate_card_in(self):
         """Fade-in de la carte quand une nouvelle question apparaît."""
-        self._fade_anim = FadeAnim(self.card, duration=200, start=0.0, end=1.0)
+        self._fade_anim = FadeAnim(self.card, duration=500, start=0.0, end=1.0)
 
     def _flash_card(self, ok: bool):
-        """Flash vert/rouge de la bordure de la carte après une réponse."""
+        """Flash vert/rouge de la bordure (double clignotement propre)."""
         color  = GREEN if ok else RED
         bg     = "#071f10" if ok else "#1f0707"
-        self.card.setStyleSheet(
-            f"background:{bg}; border-radius:16px; border:2px solid {color};"
-        )
-        QTimer.singleShot(480, self._reset_card_style)
+        
+        style_on = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
+        style_off = ""
+
+        delay = 500
+
+        # Séquence de double clignotement
+        QTimer.singleShot(delay,       lambda: self.card.setStyleSheet(style_on))
+        QTimer.singleShot(delay + 150, lambda: self.card.setStyleSheet(style_off))
+        QTimer.singleShot(delay + 300, lambda: self.card.setStyleSheet(style_on))
+        QTimer.singleShot(delay + 450, self._reset_card_style)
 
     def _reset_card_style(self):
         self.card.setStyleSheet("")
@@ -990,19 +1025,29 @@ class QuizWidget(QWidget):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class KanaGroupSelector(QWidget):
-    """Grille de sélection des groupes kana (style kana.pro)."""
+    """Grille de sélection des groupes kana (liste lisible avec cases à cocher)."""
     selection_changed = pyqtSignal()
 
     def __init__(self, script: str = "hiragana", parent=None):
         super().__init__(parent)
         self.script   = script
         self.selected : set[str] = set()
-        self._buttons : dict[str, QPushButton] = {}
+        self._checkboxes : dict[str, QCheckBox] = {}
         self._build()
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setSpacing(6); root.setContentsMargins(0,0,0,0)
+        root.setContentsMargins(0,0,0,0)
+
+        # Ajout d'une zone de défilement pour ne jamais manquer de place
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(container)
+        lay.setSpacing(24)
 
         data = kd.HIRAGANA if self.script == "hiragana" else kd.KATAKANA
 
@@ -1012,55 +1057,79 @@ class KanaGroupSelector(QWidget):
             ("── Yoon (combinés) ──",        kd.YOON_GROUPS),
         ]:
             sec_lbl = QLabel(section_name)
-            sec_lbl.setStyleSheet(
-                f"color:{TEXT_DIM}; font-size:10px; font-weight:bold; "
-                f"letter-spacing:1px; padding:4px 0 2px 0;"
-            )
-            root.addWidget(sec_lbl)
+            sec_lbl.setStyleSheet(f"color:{ACCENT2}; font-size:15px; font-weight:bold; letter-spacing:1px;")
+            lay.addWidget(sec_lbl)
 
-            wrap = QWidget(); wrap.setStyleSheet("background:transparent;")
-            flow = QGridLayout(wrap); flow.setSpacing(5)
-            flow.setContentsMargins(0,0,0,0)
-            col  = 0; row_ = 0
-
+            # On utilise une grille de 2 colonnes pour optimiser l'espace horizontal
+            grid = QGridLayout()
+            grid.setSpacing(12)
+            
+            row = 0; col = 0
             for g in groups:
                 if g not in data: continue
-                pairs  = data[g]
-                sample = pairs[0][0] if pairs else g
-                btn    = QPushButton(sample)
-                btn.setToolTip(f"{g}  ({', '.join(p[1] for p in pairs)})")
-                btn.setStyleSheet(BTN_KANA_UNSEL)
-                btn.setFixedSize(40, 40)
-                btn.setCheckable(True)
-                btn.toggled.connect(lambda checked, gr=g: self._toggle(gr, checked))
-                flow.addWidget(btn, row_, col)
-                self._buttons[g] = btn
+                pairs = data[g]
+                
+                # Formatage du texte : "あ · い · う · え · お   (a · i · u · e · o)"
+                k_str = " · ".join(p[0] for p in pairs)
+                r_str = " · ".join(p[1] for p in pairs)
+                
+                # On crée une grosse case à cocher personnalisée
+                chk = QCheckBox(f"  {k_str}   ({r_str})")
+                chk.setCursor(Qt.CursorShape.PointingHandCursor)
+                
+                # Le CSS pour transformer la case en un "bouton/carte" cliquable complet
+                chk.setStyleSheet(f"""
+                    QCheckBox {{
+                        font-size: 16px; padding: 12px; 
+                        background: {BG2}; border: 1px solid #252540; border-radius: 8px;
+                        color: {TEXT}; font-weight: 500;
+                    }}
+                    QCheckBox:hover {{ border-color: {ACCENT2}; background: #1a1a30; }}
+                    QCheckBox::indicator {{
+                        width: 22px; height: 22px; border-radius: 5px;
+                        border: 2px solid #2a2a4a; background: {BG};
+                    }}
+                    QCheckBox::indicator:checked {{
+                        background: {ACCENT}; border-color: {ACCENT};
+                    }}
+                """)
+                
+                chk.toggled.connect(lambda checked, gr=g: self._toggle(gr, checked))
+                self._checkboxes[g] = chk
+                
+                grid.addWidget(chk, row, col)
                 col += 1
-                if col >= 10: col = 0; row_ += 1  # 10 colonnes avec boutons 40px
+                if col > 1:  # Retour à la ligne après 2 colonnes
+                    col = 0
+                    row += 1
 
-            root.addWidget(wrap)
+            lay.addLayout(grid)
 
-        root.addStretch()
+        lay.addStretch()
+        scroll.setWidget(container)
+        root.addWidget(scroll)
 
     def _toggle(self, group: str, checked: bool):
         if checked:
             self.selected.add(group)
-            self._buttons[group].setStyleSheet(BTN_KANA_SEL)
         else:
             self.selected.discard(group)
-            self._buttons[group].setStyleSheet(BTN_KANA_UNSEL)
         self.selection_changed.emit()
 
     def _select_all(self):
-        for g, b in self._buttons.items():
-            b.blockSignals(True); b.setChecked(True); b.blockSignals(False)
-            self.selected.add(g); b.setStyleSheet(BTN_KANA_SEL)
+        for g, chk in self._checkboxes.items():
+            chk.blockSignals(True)
+            chk.setChecked(True)
+            chk.blockSignals(False)
+            self.selected.add(g)
         self.selection_changed.emit()
 
     def _select_none(self):
-        for g, b in self._buttons.items():
-            b.blockSignals(True); b.setChecked(False); b.blockSignals(False)
-            self.selected.discard(g); b.setStyleSheet(BTN_KANA_UNSEL)
+        for g, chk in self._checkboxes.items():
+            chk.blockSignals(True)
+            chk.setChecked(False)
+            chk.blockSignals(False)
+            self.selected.discard(g)
         self.selection_changed.emit()
 
     def get_selected_kana(self) -> list[tuple[str,str]]:
@@ -1072,10 +1141,10 @@ class KanaQuizSession(QWidget):
     session_done = pyqtSignal()
 
     PHASES = [
-        ("Phase 1", "QCM : Kana → Romaji"),
-        ("Phase 2", "QCM : Romaji → Kana"),
-        ("Phase 3", "Écriture : Kana → Romaji"),
-        ("Phase 4", "Mot composé → Romaji"),
+        ("Lvl 1", "QCM Kana → Romaji"),
+        ("Lvl 2", "QCM Romaji → Kana"),
+        ("Lvl 3", "Écriture Kana → Romaji"),
+        ("Lvl 4", "Mot composé → Romaji"),
     ]
 
     def __init__(self, kana_list: list[tuple[str,str]], phases: list[int], parent=None):
@@ -1151,10 +1220,16 @@ class KanaQuizSession(QWidget):
         self.feedback = QLabel("")
         self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.feedback.setStyleSheet("font-size:14px; font-weight:bold;")
+        self.feedback.setFixedHeight(30) # <--- Fixe la hauteur
         root.addWidget(self.feedback)
 
         self.btn_next = QPushButton("Suivant  →")
         self.btn_next.setStyleSheet(f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;")
+        
+        sp = self.btn_next.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.btn_next.setSizePolicy(sp)
+        
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self._next)
         root.addWidget(self.btn_next, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -1270,8 +1345,16 @@ class KanaQuizSession(QWidget):
         # Flash carte
         color = GREEN if ok else RED
         bg    = "#071f10" if ok else "#1f0707"
-        self.card.setStyleSheet(f"background:{bg}; border-radius:16px; border:2px solid {color};")
-        QTimer.singleShot(480, lambda: self.card.setStyleSheet(""))
+        style_on = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
+        style_off = ""
+
+        delay = 500 
+        
+        QTimer.singleShot(delay,       lambda: self.card.setStyleSheet(style_on))
+        QTimer.singleShot(delay + 150, lambda: self.card.setStyleSheet(style_off))
+        QTimer.singleShot(delay + 300, lambda: self.card.setStyleSheet(style_on))
+        QTimer.singleShot(delay + 450, lambda: self.card.setStyleSheet(style_off))
+
         w = len(self.queue)
         self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
         self.btn_next.setVisible(True)
@@ -1308,7 +1391,8 @@ class KanaQuizWidget(QWidget):
         root.setSpacing(0); root.setContentsMargins(0,0,0,0)
 
         # ── PANNEAU GAUCHE : configuration ────────────────────────────────────
-        left = QWidget(); left.setFixedWidth(280)
+        left = QWidget(); 
+        left.setFixedWidth(240) # <--- RÉDUIT : on passe de 280 à 240 pixels de large
         left.setStyleSheet(f"background:{BG2}; border-right:1px solid #1e1e38;")
         ll = QVBoxLayout(left); ll.setContentsMargins(20,20,20,20); ll.setSpacing(16)
 
@@ -1316,12 +1400,14 @@ class KanaQuizWidget(QWidget):
         t.setObjectName("title"); ll.addWidget(t)
         ll.addWidget(h_sep())
 
-        # Script selector (2 gros boutons)
+        # Script selector (2 gros boutons empilés)
         script_lbl = QLabel("Script")
-        script_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        # Police augmentée de 11px à 13px
+        script_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px; font-weight:bold; letter-spacing:1px;")
         ll.addWidget(script_lbl)
 
-        script_row = QHBoxLayout(); script_row.setSpacing(8)
+        script_row = QVBoxLayout() # <--- CHANGEMENT : QVBoxLayout (Vertical) au lieu de QHBoxLayout
+        script_row.setSpacing(8)
         self.btn_hira = QPushButton("ひ  Hiragana")
         self.btn_kata = QPushButton("カ  Katakana")
         for b in (self.btn_hira, self.btn_kata):
@@ -1330,7 +1416,7 @@ class KanaQuizWidget(QWidget):
             b.setStyleSheet(f"""
                 QPushButton {{
                     background:{BG3}; color:{TEXT_DIM}; border:1px solid #252540;
-                    border-radius:8px; font-size:13px; font-weight:bold;
+                    border-radius:8px; font-size:15px; font-weight:bold; /* Police augmentée de 13 à 15px */
                 }}
                 QPushButton:checked {{
                     background:{ACCENT2}22; color:{ACCENT2};
@@ -1346,27 +1432,28 @@ class KanaQuizWidget(QWidget):
 
         # Phases
         phase_lbl = QLabel("Phases d'entraînement")
-        phase_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        # Police augmentée de 11 à 13px
+        phase_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px; font-weight:bold; letter-spacing:1px;")
         ll.addWidget(phase_lbl)
 
         self.phase_checks = []
         phase_descs = [
-            ("Phase 1", "QCM : Kana → Romaji"),
-            ("Phase 2", "QCM : Romaji → Kana"),
-            ("Phase 3", "Écriture : Kana → Romaji"),
-            ("Phase 4", "Mot composé → Romaji"),
+            ("Lvl 1", "QCM : Kana → Romaji"),
+            ("Lvl 2", "QCM : Romaji → Kana"),
+            ("Lvl 3", "Écriture : Kana → Romaji"),
+            ("Lvl 4", "Mot composé → Romaji"),
         ]
         for i, (ph, desc) in enumerate(phase_descs):
             chk = QCheckBox(f"{ph}  –  {desc}")
             chk.setToolTip(desc); chk.setChecked(i < 2)
-            chk.setStyleSheet("font-size:12px;")
+            chk.setStyleSheet("font-size:14px;") # Police augmentée de 12 à 14px
             self.phase_checks.append(chk); ll.addWidget(chk)
 
         ll.addWidget(h_sep())
 
         # Sélection rapide
         sel_lbl = QLabel("Sélection rapide")
-        sel_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        sel_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px; font-weight:bold; letter-spacing:1px;")
         ll.addWidget(sel_lbl)
 
         sel_row = QHBoxLayout(); sel_row.setSpacing(8)
@@ -1374,14 +1461,14 @@ class KanaQuizWidget(QWidget):
         b_none = QPushButton("☐ Rien")
         for b in (b_all, b_none):
             b.setFixedHeight(32)
-            b.setStyleSheet(f"font-size:12px; padding:4px 12px; border-radius:7px;")
+            b.setStyleSheet(f"font-size:19px; padding:4px 12px; border-radius:7px;") # Augmenté à 14px
         b_all.clicked.connect(self._select_all)
         b_none.clicked.connect(self._select_none)
         sel_row.addWidget(b_all); sel_row.addWidget(b_none); sel_row.addStretch()
         ll.addLayout(sel_row)
 
-        self.info_kana = QLabel("0 kana sélectionné")
-        self.info_kana.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px;")
+        self.info_kana = QLabel("0 kana sélectionné(s)")
+        self.info_kana.setStyleSheet(f"color:{TEXT_DIM}; font-size:14px;") # Augmenté à 14px
         ll.addWidget(self.info_kana)
 
         ll.addStretch()
@@ -1405,7 +1492,6 @@ class KanaQuizWidget(QWidget):
         # Grille kana compacte (boutons 44x44)
         self.grid_widget = QWidget()
         rl.addWidget(self.grid_widget)
-        rl.addStretch()
 
         # Init avec hiragana
         self._current_script = "hiragana"
@@ -2459,7 +2545,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(ico_path)))
         elif png_path.exists():
             self.setWindowIcon(QIcon(str(png_path)))
-        self.setMinimumSize(1000, 700); self.resize(1100, 840)
+        self.setMinimumSize(1100, 700); self.resize(1200, 840)
         self._build()
 
     def _build(self):
