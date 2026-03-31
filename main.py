@@ -1545,16 +1545,19 @@ class CardsWidget(QWidget):
                         self.tts_thread.start()
                 return f
 
-            for label, func, col, small_col in [
-                ("✎", mk_edit(w["id"]),   BG4,            False),
-                ("⭐",mk_focus(w["id"]), "#2a2a4a",       False),
-                ("↩", mk_reset(w["id"]),  RED+"33",       False),
-                ("🔊",mk_tts(w["id"]),    BG3,            False),
-                ("✕", mk_delete(w["id"]), "#3a0d0d",      False),
+            for label, tooltip, func, col in [
+                ("✎", "Modifier la carte", mk_edit(w["id"]), BG4),
+                ("⭐", "Marquer comme 'À Focus'", mk_focus(w["id"]), "#2a2a4a"),
+                ("↩", "Réinitialiser le niveau à 0", mk_reset(w["id"]), RED+"33"),
+                ("🔊", "Écouter la prononciation", mk_tts(w["id"]), BG3),
+                ("✕", "Supprimer définitivement", mk_delete(w["id"]), "#3a0d0d"),
             ]:
-                b = QPushButton(label); b.setFixedSize(28,28)
+                b = QPushButton(label)
+                b.setFixedSize(28, 28)
+                b.setToolTip(tooltip)  # <--- C'est cette ligne qui fait la magie !
                 b.setStyleSheet(f"background:{col}; font-size:13px; border-radius:6px; padding:0;")
-                b.clicked.connect(func); al.addWidget(b)
+                b.clicked.connect(func)
+                al.addWidget(b)
 
             self.table.setCellWidget(r, 7, aw)
 
