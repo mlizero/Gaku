@@ -1187,6 +1187,18 @@ class KanaQuizSession(QWidget):
         self.card = card_frame(); self.card.setMinimumHeight(180)
         cl = QVBoxLayout(self.card); cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.q_label = QLabel("")
+        self.btn_tts = QPushButton("🔊")
+        self.btn_tts.setFixedSize(44, 44)
+        self.btn_tts.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_tts.setStyleSheet("""
+            QPushButton { font-size:24px; background:transparent; border:none; } 
+            QPushButton:hover { background:#252540; border-radius:22px; }
+        """)
+        self.btn_tts.clicked.connect(self._play_tts)
+        
+        # On ajoute le bouton au layout de la carte (assure-toi que "cl" ou "kl" 
+        # est bien le nom du layout dans ton code actuel, sinon remplace-le !)
+        cl.addWidget(self.btn_tts, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.q_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.q_label.setWordWrap(True)
         self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
@@ -1264,6 +1276,7 @@ class KanaQuizSession(QWidget):
         self.qcm_widget.setVisible(not is_write)
         self.write_widget.setVisible(is_write)
         self.feedback.setText(""); self.btn_next.setVisible(False)
+        self.btn_tts.setVisible(False)
         self.progress.setValue(self.q_idx)
 
         if is_word:
@@ -1277,11 +1290,13 @@ class KanaQuizSession(QWidget):
                 self.current_romaji = rom
             self.q_label.setText(self.current_kana)
             self.write_input.clear(); self.write_input.setEnabled(True)
+            self.btn_validate.setEnabled(True)
             QTimer.singleShot(100, self.write_input.setFocus)
         elif is_write:
             self.current_kana   = kana; self.current_romaji = rom
             self.q_label.setText(kana); self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
             self.write_input.clear(); self.write_input.setEnabled(True)
+            self.btn_validate.setEnabled(True)
             QTimer.singleShot(100, self.write_input.setFocus)
         elif ph == 0:  # kana → romaji
             self.current_kana   = kana; self.current_romaji = rom
@@ -1328,7 +1343,6 @@ class KanaQuizSession(QWidget):
             self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid " + RED + "; border-radius:10px;")
         else:
             self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid " + GREEN + "; border-radius:10px;")
-        self.btn_validate.setEnabled(True)
         self._process(ok)
 
     def _process(self, ok: bool):
@@ -1358,6 +1372,13 @@ class KanaQuizSession(QWidget):
         w = len(self.queue)
         self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
         self.btn_next.setVisible(True)
+        
+        # Auto-play du TTS avec un délai de 650 millisecondes
+        if auto_tts():
+            if ok:
+                QTimer.singleShot(1000, self._play_tts) # 1 seconde si c'est juste
+            else:
+                QTimer.singleShot(1200, self._play_tts) # 1.2 seconde si c'est faux (le son d'erreur est souvent plus long)
 
     def _next(self):
         self.q_idx += 1
@@ -1372,6 +1393,16 @@ class KanaQuizSession(QWidget):
                "Très bien ! Continue à pratiquer ! 📚" if pct>=70 else
                "Reviens demain pour consolider ! 💪"))
         self.session_done.emit()
+
+    def _play_tts(self):
+        """Lance la lecture audio du kana ou du mot actuel."""
+        if not hasattr(self, 'current_kana') or not self.current_kana:
+            return
+        if hasattr(self, '_tts') and self._tts and self._tts.isRunning():
+            return
+            
+        self._tts = TTSThread(self.current_kana, tts_vol())
+        self._tts.start() 
 
 
 class KanaQuizWidget(QWidget):
