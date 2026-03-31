@@ -1568,11 +1568,14 @@ class KanaQuizWidget(QWidget):
         self._active_selector._select_none()
 
     def _update_kana_count(self):
-        n = len(self._active_selector.get_selected_kana())
-        self.info_kana.setText(f"{n} kana sélectionné(s)")
+        hira_count = len(self.sel_h.get_selected_kana())
+        kata_count = len(self.sel_k.get_selected_kana())
+        total = hira_count + kata_count
+        
+        self.info_kana.setText(f"{total} kana sélectionné(s)")
 
     def _start_session(self):
-        kana   = self._active_selector.get_selected_kana()
+        kana = self.sel_h.get_selected_kana() + self.sel_k.get_selected_kana()
         phases = [i for i, chk in enumerate(self.phase_checks) if chk.isChecked()]
         if not kana:
             QMessageBox.warning(self, "Aucun kana", "Sélectionnez au moins un groupe de kana.")
