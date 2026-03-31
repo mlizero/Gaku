@@ -1872,7 +1872,7 @@ class StatsWidget(QWidget):
         prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22); self.lay_overview.addWidget(prog)
 
         # ── Heatmap activité
-        hl = QLabel("🟩 Frise d'activité (Style GitHub)")
+        hl = QLabel("🟩 Frise d'activité")
         hl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_overview.addWidget(hl)
         hm = ActivityHeatmap()
         
@@ -2111,7 +2111,10 @@ class SettingsWidget(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("🎌  Japonais Flashcard  —  V2")
+        self.setWindowTitle("Gaku  —  V2")
+        logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
+        if logo_path.exists():
+            self.setWindowIcon(QIcon(str(logo_path)))
         self.setMinimumSize(1000, 800); self.resize(1060, 860)
         self._build()
 
@@ -2122,9 +2125,32 @@ class MainWindow(QMainWindow):
         # ── Header ────────────────────────────────────────────────────────────
         header = QWidget(); header.setFixedHeight(56)
         header.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {BG3},stop:1 {BG4});")
-        hl = QHBoxLayout(header); hl.setContentsMargins(22,0,22,0)
-        logo = QLabel("🎌  Japonais Flashcard")
-        logo.setStyleSheet("font-size:20px; font-weight:bold; color:#fff;"); hl.addWidget(logo)
+        
+        # On ajuste le layout du header pour accueillir le logo
+        hl = QHBoxLayout(header); hl.setContentsMargins(15,0,22,0); hl.setSpacing(12)
+        
+        # --- Bloc Logo Gaku ---
+        logo_container = QWidget()
+        logo_lay = QHBoxLayout(logo_container); logo_lay.setContentsMargins(0,0,0,0); logo_lay.setSpacing(10)
+        
+        # Image du logo
+        logo_img = QLabel()
+        logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
+        if logo_path.exists():
+            pix = QPixmap(str(logo_path)).scaled(55, 55, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            logo_img.setPixmap(pix)
+        else:
+            logo_img.setText("🎌") 
+            logo_img.setStyleSheet("font-size:24px;")
+        
+        logo_lay.addWidget(logo_img)
+        
+        # Texte "GAKU"
+        logo_txt = QLabel("GAKU")
+        logo_txt.setStyleSheet("font-size:22px; font-weight:bold; color:#fff; letter-spacing:2px;")
+        logo_lay.addWidget(logo_txt)
+        
+        hl.addWidget(logo_container)
         hl.addStretch()
         ver = QLabel("V2.0"); ver.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px; font-weight:bold;")
         hl.addWidget(ver); root.addWidget(header)
@@ -2172,8 +2198,20 @@ class MainWindow(QMainWindow):
 def main():
     db.init_db()
 
+    # ── Forcer l'icône dans la barre des tâches (Windows) ──
+    import ctypes
+    try:
+        # On donne un "ID" unique à notre application
+        myappid = 'gaku.japanese.flashcards.v2' 
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
+    except Exception:
+        pass # Ignore si on n'est pas sur Windows
+    # ───────────────────────────────────────────────────────
+
     app = QApplication(sys.argv)
-    app.setApplicationName("Japonais Flashcard")
+    logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
+    if logo_path.exists():
+        app.setWindowIcon(QIcon(str(logo_path)))
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLE)
 
