@@ -348,7 +348,8 @@ class QuizConfigWidget(QWidget):
         self.size_sp.setRange(5,500); self.size_sp.setValue(20); self.size_sp.setSingleStep(5)
         self.dir_cb     = QComboBox()
         self.dir_cb.addItems(["🇯🇵 → 🇫🇷  Japonais → Français",
-                               "🇫🇷 → 🇯🇵  Français → Japonais"])
+                               "🇫🇷 → 🇯🇵  Français → Japonais", 
+                               "🔀  Aléatoire (Mixte)"])
         self.input_cb   = QComboBox()
         self.input_cb.addItems(["✅  QCM (4 choix)","✏️  Écriture libre"])
         self.focus_chk  = QCheckBox("Réviser uniquement les mots ⭐ Focus")
@@ -393,7 +394,7 @@ class QuizConfigWidget(QWidget):
             "famille":    famille,
             "mode":       modes[self.mode_cb.currentIndex()],
             "size":       self.size_sp.value(),
-            "reverse":    self.dir_cb.currentIndex() == 1,
+            "dir_mode":   self.dir_cb.currentIndex(),
             "write_mode": self.input_cb.currentIndex() == 1,
             "focus_only": self.focus_chk.isChecked(),
         })
@@ -470,7 +471,9 @@ class QuizSessionWidget(QWidget):
 
         self.main_lbl = QLabel(""); self.main_lbl.setObjectName("kana")
         self.main_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.main_lbl.setWordWrap(True); cl.addWidget(self.main_lbl)
+        self.main_lbl.setWordWrap(True)
+        self.main_lbl.setMinimumSize(400, 150) 
+        cl.addWidget(self.main_lbl)
 
         self.second_lbl = QLabel(""); self.second_lbl.setObjectName("kanji")
         self.second_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -563,7 +566,13 @@ class QuizSessionWidget(QWidget):
 
         self.answered = False
         word = self.words[self.cur]
-        rev  = self.config.get("reverse", False)
+        dir_mode = self.config.get("dir_mode", 0)
+        if dir_mode == 2: # Mode Aléatoire
+            self.current_rev = random.choice([True, False])
+        else:
+            self.current_rev = (dir_mode == 1)
+        
+        rev = self.current_rev # On utilise notre nouvelle variable
 
         self.famille_lbl.setText((word["famille"] or "").upper())
 
@@ -631,7 +640,7 @@ class QuizSessionWidget(QWidget):
         typed = self.write_input.text().strip()
         if not typed: return
         word      = self.words[self.cur]
-        rev       = self.config.get("reverse", False)
+        rev = self.current_rev
         correct_t = word["traduction"] if not rev else word["kana"]
         ok = kd.check_romaji(typed, correct_t) if not rev else (
              typed.lower() == correct_t.lower())
@@ -661,13 +670,8 @@ class QuizSessionWidget(QWidget):
             db.add_session_detail(self.session_id, word["id"], ok)
 
         # Révélation carte en mode inverse
-        rev = self.config.get("reverse", False)
-        if rev:
-            self.main_lbl.setStyleSheet("font-size:62px; font-weight:bold; color:#fff;")
-            self.main_lbl.setText(word["kana"] or "")
-            self.second_lbl.setText(word["kanji"] or ""); self.second_lbl.setVisible(True)
-            self.third_lbl.setText(word["romaji"] or ""); self.third_lbl.setVisible(True)
-            self.btn_tts.setVisible(True)
+        rev = self.current_rev
+        
 
         old = word["niveau_maitrise"]
         new = min(old+1,5) if ok else max(old-1,0)
@@ -1160,7 +1164,14 @@ class KanaQuizWidget(QWidget):
 # KANJI API (kanjiapi.dev)
 # ══════════════════════════════════════════════════════════════════════════════
 
-JLPT_LEVELS = ["N5","N4","N3","N2","N1"]
+KANJI_LISTS = {
+    "JLPT N5 (Débutant)": "jlpt-5",
+    "JLPT N4 (Basique)": "jlpt-4",
+    "JLPT N3 (Intermédiaire)": "jlpt-3",
+    "JLPT N2 (Avancé)": "jlpt-2",
+    "JLPT N1 (Courant)": "jlpt-1",
+    "Tous les Joyo (2136 kanji)": "joyo"
+}
 
 class KanjiApiThread(QThread):
     result_ready = pyqtSignal(dict)
@@ -1173,13 +1184,19 @@ class KanjiApiThread(QThread):
         try:
             req = urllib_request.Request(self.url, headers={"User-Agent":"JapaneseFlashcard/2.0"})
             with urllib_request.urlopen(req, timeout=6) as resp:
-                self.result_ready.emit(json.loads(resp.read().decode()))
+                data = json.loads(resp.read().decode())
+                # L'API renvoie parfois juste une liste (au lieu d'un dictionnaire)
+                # On l'encapsule proprement pour PyQt
+                if isinstance(data, list):
+                    self.result_ready.emit({"list": data})
+                else:
+                    self.result_ready.emit(data)
         except Exception as e:
             self.error.emit(str(e))
 
 
 class KanjiWidget(QWidget):
-    """Onglet Kanji JLPT via kanjiapi.dev."""
+    """Onglet Kanji via kanjiapi.dev (Basé sur les niveaux scolaires / Joyo)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1193,15 +1210,15 @@ class KanjiWidget(QWidget):
         root = QVBoxLayout(self)
         root.setSpacing(14); root.setContentsMargins(20,16,20,16)
 
-        t = QLabel("🈯  Kanji JLPT (kanjiapi.dev)")
+        t = QLabel("🈯  Kanji (kanjiapi.dev)")
         t.setObjectName("title"); root.addWidget(t); root.addWidget(h_sep())
 
         # Config
         cfg_row = QHBoxLayout()
         self.level_cb = QComboBox()
-        self.level_cb.addItems(JLPT_LEVELS)
-        self.level_cb.setFixedWidth(100)
-        cfg_row.addWidget(QLabel("Niveau JLPT :"))
+        self.level_cb.addItems(list(KANJI_LISTS.keys()))
+        self.level_cb.setMinimumWidth(180)
+        cfg_row.addWidget(QLabel("Sélection :"))
         cfg_row.addWidget(self.level_cb)
         btn_load = accent_btn("📥 Charger", ACCENT2)
         btn_load.clicked.connect(self._load_level)
@@ -1209,7 +1226,7 @@ class KanjiWidget(QWidget):
         cfg_row.addStretch()
         root.addLayout(cfg_row)
 
-        self.status_lbl = QLabel("Sélectionnez un niveau et cliquez Charger.")
+        self.status_lbl = QLabel("Sélectionnez un niveau et cliquez sur Charger.")
         self.status_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
         root.addWidget(self.status_lbl)
 
@@ -1274,19 +1291,21 @@ class KanjiWidget(QWidget):
         root.addStretch()
 
     def _load_level(self):
-        lvl = self.level_cb.currentText().lower()
-        self.status_lbl.setText(f"Chargement des kanji {lvl.upper()}…")
-        t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{lvl}")
+        label = self.level_cb.currentText()
+        endpoint = KANJI_LISTS[label]
+        self.status_lbl.setText(f"Chargement de la liste ({label})…")
+        
+        # On appelle le VRAI endpoint (ex: /v1/kanji/grade-1)
+        t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{endpoint}")
         t.result_ready.connect(self._on_list)
         t.error.connect(lambda e: self.status_lbl.setText(f"Erreur réseau : {e}"))
         self._api_thread = t; t.start()
 
     def _on_list(self, data):
-        self.kanji_list = data if isinstance(data, list) else []
+        self.kanji_list = data.get("list", [])
         random.shuffle(self.kanji_list)
         self.cur_idx = 0
-        lvl = self.level_cb.currentText()
-        self.status_lbl.setText(f"{len(self.kanji_list)} kanji {lvl} chargés.")
+        self.status_lbl.setText(f"{len(self.kanji_list)} kanji chargés avec succès !")
         self.btn_prev.setEnabled(True); self.btn_next.setEnabled(True)
         self._show_kanji()
 
@@ -1297,7 +1316,12 @@ class KanjiWidget(QWidget):
         self.kanji_char.setText("⏳")
         self.onyomi_lbl.setText("…"); self.kunyomi_lbl.setText("…")
         self.meanings_lbl.setText("…"); self.stroke_lbl.setText("")
-        t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{kanji}")
+        
+        # Encodage sécurisé du Kanji pour l'URL
+        from urllib.parse import quote
+        safe_kanji = quote(kanji)
+        
+        t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{safe_kanji}")
         t.result_ready.connect(self._on_kanji)
         t.error.connect(lambda e: self.kanji_char.setText("❌"))
         self._api_thread = t; t.start()
@@ -1309,8 +1333,12 @@ class KanjiWidget(QWidget):
         self.onyomi_lbl.setText(on); self.kunyomi_lbl.setText(kun)
         meanings = " / ".join(d.get("meanings",[])[:5]) or "—"
         self.meanings_lbl.setText(meanings)
+        
+        # On affiche le nombre de traits et le niveau JLPT s'il est connu !
         sc = d.get("stroke_count")
-        self.stroke_lbl.setText(f"✏️ {sc} traits" if sc else "")
+        jlpt = d.get("jlpt")
+        jlpt_str = f"  •  Niveau JLPT N{jlpt}" if jlpt else ""
+        self.stroke_lbl.setText(f"✏️ {sc} traits{jlpt_str}" if sc else "")
 
     def _prev(self):
         if self.kanji_list and self.cur_idx > 0:
