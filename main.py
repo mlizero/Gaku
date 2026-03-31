@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QCheckBox, QTextEdit, QTableWidget, QTableWidgetItem,
     QTabWidget, QProgressBar, QFileDialog, QMessageBox, QStackedWidget,
     QFrame, QScrollArea, QHeaderView, QSizePolicy, QAbstractItemView,
-    QDialog, QDialogButtonBox, QSlider, QGroupBox,
+    QDialog, QDialogButtonBox, QSlider, QGroupBox, QGraphicsOpacityEffect,
 )
 
 import database as db
@@ -43,14 +43,30 @@ GOLD     = "#ffd700"
 LEVEL_COLORS = ["#e94560","#ff6b35","#ffd700","#9ccc65","#43c96e","#00b4d8"]
 
 APP_STYLE = f"""
-
 QMainWindow, QDialog {{ background:{BG}; color:{TEXT}; }}
-QWidget {{ background:{BG}; color:{TEXT}; font-family:'Segoe UI','Noto Sans JP',Arial; font-size:14px; }}
+QWidget {{ background:{BG}; color:{TEXT};
+    font-family:'Segoe UI','Noto Sans JP',Arial; font-size:14px; }}
 
-QTabWidget::pane {{ border:1px solid #2a2a4a; border-radius:10px; margin-top:-1px; }}
-QTabBar::tab {{ background:{BG2}; color:{TEXT_DIM}; padding:11px 20px; border-radius:8px 8px 0 0; margin-right:2px; font-size:13px; }}
-QTabBar::tab:selected {{ background:{BG3}; color:{ACCENT}; font-weight:bold; border-bottom:2px solid {ACCENT}; }}
-QTabBar::tab:hover:!selected {{ color:{TEXT}; background:#1a1a32; }}
+/* ── Fix critique : labels transparents (évite les fonds noirs dans les grids) */
+QLabel {{ background:transparent; }}
+
+/* ── Sous-onglets internes (Stats, SessionDetail…) */
+QTabWidget::pane {{
+    border:1px solid #252540; border-radius:8px;
+    background:{BG2}; margin-top:0px;
+}}
+QTabBar {{ background:transparent; }}
+QTabBar::tab {{
+    background:{BG}; color:{TEXT_DIM};
+    padding:9px 18px; border-radius:6px 6px 0 0;
+    margin-right:2px; font-size:13px;
+    border:1px solid #252540; border-bottom:none;
+}}
+QTabBar::tab:selected {{
+    background:{BG2}; color:{ACCENT}; font-weight:bold;
+    border-bottom:2px solid {ACCENT};
+}}
+QTabBar::tab:hover:!selected {{ color:{TEXT}; background:#1a1a30; }}
 
 QPushButton {{
     background:{BG3}; color:{TEXT}; border:none;
@@ -58,26 +74,26 @@ QPushButton {{
 }}
 QPushButton:hover {{ background:{BG4}; }}
 QPushButton:pressed {{ background:{ACCENT}; color:#fff; }}
-QPushButton:disabled {{ background:#1a1a2e; color:{TEXT_DIM}; }}
+QPushButton:disabled {{ background:#15152a; color:{TEXT_DIM}; }}
 
 QLineEdit, QComboBox, QSpinBox, QTextEdit {{
-    background:{BG2}; border:1px solid #2a2a4a;
+    background:{BG2}; border:1px solid #252540;
     border-radius:8px; padding:8px 10px; color:{TEXT}; font-size:14px;
 }}
-QLineEdit:focus, QComboBox:focus {{ border-color:{ACCENT2}; }}
-QComboBox::drop-down {{ border:none; width:26px; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color:{ACCENT2}; }}
+QComboBox::drop-down {{ border:none; width:26px; background:transparent; }}
 QComboBox::down-arrow {{ border:none; }}
 QComboBox QAbstractItemView {{
-    background:{BG2}; border:1px solid #2a2a4a;
+    background:{BG2}; border:1px solid #252540;
     selection-background-color:{BG3}; color:{TEXT}; outline:0;
 }}
 
 QTableWidget {{
-    background:{BG2}; border:1px solid #2a2a4a; border-radius:8px;
-    gridline-color:#1e1e3a; selection-background-color:{BG3};
-    alternate-background-color:#111127;
+    background:{BG2}; border:1px solid #252540; border-radius:8px;
+    gridline-color:#1a1a38; selection-background-color:{BG3};
+    alternate-background-color:#0f0f22;
 }}
-QTableWidget::item {{ padding:7px; }}
+QTableWidget::item {{ padding:7px; background:transparent; }}
 QHeaderView::section {{
     background:{BG3}; color:{TEXT}; padding:9px;
     border:none; font-weight:bold; font-size:13px;
@@ -88,41 +104,75 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
 QScrollBar:horizontal {{ background:{BG2}; height:7px; border-radius:4px; }}
 QScrollBar::handle:horizontal {{ background:#2a2a4a; border-radius:4px; }}
 QProgressBar {{
-    background:{BG2}; border:1px solid #2a2a4a; border-radius:6px;
+    background:{BG2}; border:1px solid #252540; border-radius:6px;
     text-align:center; color:{TEXT}; font-size:12px;
 }}
-QProgressBar::chunk {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {ACCENT},stop:1 {ACCENT2}); border-radius:6px; }}
-QSlider::groove:horizontal {{ height:6px; background:#2a2a4a; border-radius:3px; }}
+QProgressBar::chunk {{
+    background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {ACCENT},stop:1 {ACCENT2});
+    border-radius:6px;
+}}
+QSlider::groove:horizontal {{ height:6px; background:#252540; border-radius:3px; }}
 QSlider::handle:horizontal {{
     background:{ACCENT}; border:none; width:16px; height:16px;
     margin:-5px 0; border-radius:8px;
 }}
 QSlider::sub-page:horizontal {{ background:{ACCENT}; border-radius:3px; }}
-QCheckBox {{ spacing:8px; }}
-QCheckBox::indicator {{ width:18px; height:18px; border-radius:5px; border:2px solid #2a2a4a; background:{BG2}; }}
-QCheckBox::indicator:checked {{ background:{ACCENT}; border-color:{ACCENT}; }}
-QGroupBox {{
-    border:1px solid #2a2a4a; border-radius:10px;
-    margin-top:12px; padding:16px;
-    font-weight:bold; color:{TEXT_DIM};
+QCheckBox {{ spacing:8px; background:transparent; }}
+QCheckBox::indicator {{
+    width:18px; height:18px; border-radius:5px;
+    border:2px solid #2a2a4a; background:{BG2};
 }}
-QGroupBox::title {{ subcontrol-origin:margin; left:12px; padding:0 6px; color:{ACCENT2}; }}
+QCheckBox::indicator:checked {{ background:{ACCENT}; border-color:{ACCENT}; }}
 
+/* ── GroupBox : titre avec fond explicitement transparent */
+QGroupBox {{
+    border:1px solid #252540; border-radius:10px;
+    margin-top:14px; padding-top:8px;
+    font-weight:bold;
+}}
+QGroupBox::title {{
+    subcontrol-origin:margin; left:14px; top:0px;
+    padding:0 8px; color:{ACCENT2};
+    background:{BG};
+}}
+
+/* ── Cartes ── */
 QFrame#card {{
-    background:{BG2}; border-radius:16px; border:1px solid #2a2a4a;
+    background:{BG2}; border-radius:16px; border:1px solid #252540;
 }}
 QFrame#card_glow {{
-    background:{BG2}; border-radius:16px;
-    border:1px solid {ACCENT};
+    background:{BG2}; border-radius:16px; border:1px solid {ACCENT};
 }}
-QFrame#separator {{ background:#2a2a4a; max-height:1px; }}
-QLabel#title  {{ font-size:22px; font-weight:bold; color:{ACCENT}; }}
-QLabel#kana   {{ font-size:62px; font-weight:bold; color:{TEXT}; }}
-QLabel#kanji  {{ font-size:28px; color:#a0a0c8; }}
-QLabel#romaji {{ font-size:20px; color:{TEXT_DIM}; font-style:italic; }}
-QLabel#badge_new  {{ background:#e9456033; color:{ACCENT}; border:1px solid {ACCENT}; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
-QLabel#badge_ok   {{ background:#43c96e33; color:{GREEN}; border:1px solid {GREEN}; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
-QLabel#badge_cyan {{ background:#00b4d833; color:{ACCENT2}; border:1px solid {ACCENT2}; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
+QFrame#separator {{ background:#252540; max-height:1px; }}
+
+/* ── Labels nommés ── */
+QLabel#title  {{ font-size:22px; font-weight:bold; color:{ACCENT}; background:transparent; }}
+QLabel#kana   {{ font-size:62px; font-weight:bold; color:{TEXT}; background:transparent; }}
+QLabel#kanji  {{ font-size:28px; color:#a0a0c8; background:transparent; }}
+QLabel#romaji {{ font-size:20px; color:{TEXT_DIM}; font-style:italic; background:transparent; }}
+QLabel#badge_new  {{ background:#e9456033; color:{ACCENT}; border:1px solid {ACCENT};
+    border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
+QLabel#badge_ok   {{ background:#43c96e33; color:{GREEN}; border:1px solid {GREEN};
+    border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
+QLabel#badge_cyan {{ background:#00b4d833; color:{ACCENT2}; border:1px solid {ACCENT2};
+    border-radius:10px; padding:3px 10px; font-size:12px; font-weight:bold; }}
+
+/* ── Sidebar nav ── */
+QWidget#sidebar {{
+    background:{BG2};
+    border-right:1px solid #1e1e38;
+}}
+QPushButton#nav_btn {{
+    background:transparent; color:{TEXT_DIM}; border:none;
+    border-radius:10px; font-size:22px;
+    padding:6px;
+}}
+QPushButton#nav_btn:hover {{
+    background:#252540; color:{TEXT};
+}}
+QPushButton#nav_btn[active=true] {{
+    background:{ACCENT}1a; color:{ACCENT};
+}}
 """
 
 BTN_ANS = f"""
@@ -147,17 +197,18 @@ BTN_ANS_FAIL = f"""
 """
 BTN_KANA_UNSEL = f"""
     QPushButton {{
-        background:{BG2}; color:{TEXT}; border:1px solid #2a2a4a;
-        border-radius:8px; padding:8px; font-size:22px;
-        min-width:48px; min-height:48px;
+        background:{BG2}; color:{TEXT}; border:1px solid #252540;
+        border-radius:7px; padding:4px; font-size:18px;
+        min-width:40px; min-height:40px; max-width:40px; max-height:40px;
     }}
-    QPushButton:hover {{ border-color:{ACCENT2}; }}
+    QPushButton:hover {{ border-color:{ACCENT2}; background:#1a2a40; }}
 """
 BTN_KANA_SEL = f"""
     QPushButton {{
-        background:#1a3060; color:{ACCENT2}; border:2px solid {ACCENT2};
-        border-radius:8px; padding:8px; font-size:22px;
-        min-width:48px; min-height:48px; font-weight:bold;
+        background:{ACCENT2}1a; color:{ACCENT2}; border:2px solid {ACCENT2};
+        border-radius:7px; padding:4px; font-size:18px;
+        min-width:40px; min-height:40px; max-width:40px; max-height:40px;
+        font-weight:bold;
     }}
 """
 
@@ -185,9 +236,147 @@ def accent_btn(text: str, color: str = ACCENT) -> QPushButton:
             padding:11px 32px; border-radius:9px; border:none;
         }}
         QPushButton:hover {{ background:{color}cc; }}
-        QPushButton:disabled {{ background:#2a2a4a; color:{TEXT_DIM}; }}
+        QPushButton:disabled {{ background:#252540; color:{TEXT_DIM}; }}
     """)
     return b
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ANIMATION UTILITIES
+# ══════════════════════════════════════════════════════════════════════════════
+
+class FadeAnim:
+    """Fade opacity animation. Keeps effect/anim alive as long as this object lives."""
+    def __init__(self, widget, duration=200, start=0.0, end=1.0, callback=None):
+        self._effect = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(self._effect)
+        self._anim = QPropertyAnimation(self._effect, b"opacity")
+        self._anim.setDuration(duration)
+        self._anim.setStartValue(start)
+        self._anim.setEndValue(end)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if callback:
+            self._anim.finished.connect(callback)
+        self._anim.finished.connect(lambda: widget.setGraphicsEffect(None))
+        self._anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SIDEBAR NAVIGATION (remplace QTabWidget)
+# ══════════════════════════════════════════════════════════════════════════════
+
+_NAV_ITEMS = [
+    ("🎯", "Quiz"),
+    ("🔤", "Kana"),
+    ("🈯", "Kanji"),
+    ("📚", "Cartes"),
+    ("📊", "Stats"),
+    ("📥", "Import"),
+    ("⚙️", "Paramètres"),
+]
+
+class SideBar(QWidget):
+    page_changed = pyqtSignal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("sidebar")
+        self.setFixedWidth(78)
+        self._btns: list[QPushButton] = []
+        self._current = -1
+        self._build()
+
+    def _build(self):
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 12)
+        lay.setSpacing(0)
+
+        # ── Logo ──────────────────────────────────────────────────────────────
+        logo_w = QWidget()
+        logo_w.setFixedHeight(64)
+        logo_w.setStyleSheet(f"background:transparent;")
+        ll = QVBoxLayout(logo_w); ll.setContentsMargins(0,0,0,0)
+
+        logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
+        logo_lbl  = QLabel()
+        logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if logo_path.exists():
+            pix = QPixmap(str(logo_path)).scaled(
+                80, 80, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            logo_lbl.setPixmap(pix)
+        else:
+            logo_lbl.setText("学")
+            logo_lbl.setStyleSheet(f"font-size:28px; color:{ACCENT}; font-weight:bold;")
+        ll.addWidget(logo_lbl)
+        lay.addWidget(logo_w)
+
+        # ── Separator ─────────────────────────────────────────────────────────
+        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("background:#1e1e38; max-height:1px; margin:0 8px;")
+        lay.addWidget(sep)
+        lay.addSpacing(6)
+
+        # ── Nav buttons ───────────────────────────────────────────────────────
+        for i, (icon, label) in enumerate(_NAV_ITEMS):
+            item_w = QWidget()
+            item_w.setFixedHeight(62)
+            item_w.setStyleSheet("background:transparent;")
+            il = QVBoxLayout(item_w); il.setContentsMargins(6, 4, 6, 2); il.setSpacing(1)
+
+            btn = QPushButton(icon)
+            btn.setObjectName("nav_btn")
+            btn.setFixedSize(54, 38)
+            btn.setToolTip(label)
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _, idx=i: self.select(idx))
+            self._btns.append(btn)
+            il.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+            lbl = QLabel(label)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setStyleSheet(f"font-size:9px; color:{TEXT_DIM}; background:transparent;")
+            il.addWidget(lbl)
+
+            lay.addWidget(item_w)
+
+        lay.addStretch()
+
+        # ── Version ───────────────────────────────────────────────────────────
+        ver = QLabel("V2")
+        ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ver.setStyleSheet(f"font-size:9px; color:#2a2a4a; background:transparent;")
+        lay.addWidget(ver)
+
+    def select(self, idx: int):
+        if idx == self._current:
+            return
+        for i, btn in enumerate(self._btns):
+            active = (i == idx)
+            btn.setChecked(active)
+            btn.setProperty("active", "true" if active else "false")
+            # Force style refresh
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            # Manual style override for clarity
+            if active:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background:{ACCENT}22; color:{ACCENT}; border:none;
+                        border-radius:10px; font-size:22px; padding:6px;
+                    }}
+                """)
+            else:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background:transparent; color:{TEXT_DIM}; border:none;
+                        border-radius:10px; font-size:22px; padding:6px;
+                    }}
+                    QPushButton:hover {{ background:#252540; color:{TEXT}; }}
+                """)
+        self._current = idx
+        self.page_changed.emit(idx)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -635,6 +824,9 @@ class QuizSessionWidget(QWidget):
             self.timer_bar.setValue(self._timer_val)
             self._timer.start(100)
 
+        # Animation fade-in carte
+        self._animate_card_in()
+
     def _submit_write(self):
         if self.answered: return
         typed = self.write_input.text().strip()
@@ -661,9 +853,10 @@ class QuizSessionWidget(QWidget):
         self.answered = True
         if ok: self.correct += 1
 
-        # SFX
+        # SFX + Flash carte
         if sfx_enabled():
             play_sfx("correct" if ok else "wrong", sfx_vol())
+        self._flash_card(ok)
 
         db.update_word_after_answer(word["id"], ok)
         if self.session_id:
@@ -737,6 +930,24 @@ class QuizSessionWidget(QWidget):
             db.finish_session(self.session_id, total, self.correct)
         self.session_ended.emit({"total":total,"correct":self.correct,"pct":pct})
 
+    # ── Animations ────────────────────────────────────────────────────────────
+
+    def _animate_card_in(self):
+        """Fade-in de la carte quand une nouvelle question apparaît."""
+        self._fade_anim = FadeAnim(self.card, duration=200, start=0.0, end=1.0)
+
+    def _flash_card(self, ok: bool):
+        """Flash vert/rouge de la bordure de la carte après une réponse."""
+        color  = GREEN if ok else RED
+        bg     = "#071f10" if ok else "#1f0707"
+        self.card.setStyleSheet(
+            f"background:{bg}; border-radius:16px; border:2px solid {color};"
+        )
+        QTimer.singleShot(480, self._reset_card_style)
+
+    def _reset_card_style(self):
+        self.card.setStyleSheet("")
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # QUIZ WIDGET (orchestrateur config ↔ session)
@@ -791,48 +1002,45 @@ class KanaGroupSelector(QWidget):
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setSpacing(8); root.setContentsMargins(0,0,0,0)
+        root.setSpacing(6); root.setContentsMargins(0,0,0,0)
 
         data = kd.HIRAGANA if self.script == "hiragana" else kd.KATAKANA
 
         for section_name, groups in [
-            ("Basiques",  kd.BASIC_GROUPS),
-            ("Dakuten / Handakuten", kd.DAKUTEN_GROUPS),
-            ("Yoon (combinés)", kd.YOON_GROUPS),
+            ("── Basiques ──",               kd.BASIC_GROUPS),
+            ("── Dakuten / Handakuten ──",   kd.DAKUTEN_GROUPS),
+            ("── Yoon (combinés) ──",        kd.YOON_GROUPS),
         ]:
             sec_lbl = QLabel(section_name)
-            sec_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px; font-weight:bold; letter-spacing:1px;")
+            sec_lbl.setStyleSheet(
+                f"color:{TEXT_DIM}; font-size:10px; font-weight:bold; "
+                f"letter-spacing:1px; padding:4px 0 2px 0;"
+            )
             root.addWidget(sec_lbl)
 
-            wrap = QWidget()
-            flow = QGridLayout(wrap); flow.setSpacing(6)
+            wrap = QWidget(); wrap.setStyleSheet("background:transparent;")
+            flow = QGridLayout(wrap); flow.setSpacing(5)
+            flow.setContentsMargins(0,0,0,0)
             col  = 0; row_ = 0
 
             for g in groups:
                 if g not in data: continue
-                pairs = data[g]
+                pairs  = data[g]
                 sample = pairs[0][0] if pairs else g
                 btn    = QPushButton(sample)
                 btn.setToolTip(f"{g}  ({', '.join(p[1] for p in pairs)})")
                 btn.setStyleSheet(BTN_KANA_UNSEL)
-                btn.setFixedSize(52, 52)
+                btn.setFixedSize(40, 40)
                 btn.setCheckable(True)
                 btn.toggled.connect(lambda checked, gr=g: self._toggle(gr, checked))
                 flow.addWidget(btn, row_, col)
                 self._buttons[g] = btn
                 col += 1
-                if col >= 8: col = 0; row_ += 1
+                if col >= 10: col = 0; row_ += 1  # 10 colonnes avec boutons 40px
 
             root.addWidget(wrap)
 
-        # Boutons Tout sélectionner / désélectionner
-        btn_row = QHBoxLayout()
-        b_all = QPushButton("☑ Tout sélectionner")
-        b_none= QPushButton("☐ Tout désélectionner")
-        b_all.clicked.connect(self._select_all)
-        b_none.clicked.connect(self._select_none)
-        btn_row.addWidget(b_all); btn_row.addWidget(b_none); btn_row.addStretch()
-        root.addLayout(btn_row)
+        root.addStretch()
 
     def _toggle(self, group: str, checked: bool):
         if checked:
@@ -1059,6 +1267,11 @@ class KanaQuizSession(QWidget):
             if sfx_enabled(): play_sfx("wrong", sfx_vol())
             self.feedback.setText(f"❌  {self.current_kana} = {self.current_romaji}")
             self.feedback.setStyleSheet(f"font-size:14px; color:{RED};")
+        # Flash carte
+        color = GREEN if ok else RED
+        bg    = "#071f10" if ok else "#1f0707"
+        self.card.setStyleSheet(f"background:{bg}; border-radius:16px; border:2px solid {color};")
+        QTimer.singleShot(480, lambda: self.card.setStyleSheet(""))
         w = len(self.queue)
         self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
         self.btn_next.setVisible(True)
@@ -1091,59 +1304,159 @@ class KanaQuizWidget(QWidget):
 
     def _build_selection(self):
         sel_w = QWidget()
-        root  = QVBoxLayout(sel_w)
-        root.setSpacing(14); root.setContentsMargins(20,16,20,16)
+        root  = QHBoxLayout(sel_w)   # Layout HORIZONTAL : config gauche, grille droite
+        root.setSpacing(0); root.setContentsMargins(0,0,0,0)
 
-        t = QLabel("🔤  Quiz Kana — Style Kana.pro")
-        t.setObjectName("title"); root.addWidget(t)
-        root.addWidget(h_sep())
+        # ── PANNEAU GAUCHE : configuration ────────────────────────────────────
+        left = QWidget(); left.setFixedWidth(280)
+        left.setStyleSheet(f"background:{BG2}; border-right:1px solid #1e1e38;")
+        ll = QVBoxLayout(left); ll.setContentsMargins(20,20,20,20); ll.setSpacing(16)
 
-        # Script tabs
-        script_tabs = QTabWidget(); script_tabs.setMaximumHeight(460)
-        scroll_h = QScrollArea(); scroll_h.setWidgetResizable(True); scroll_h.setFrameShape(QFrame.Shape.NoFrame)
-        scroll_k = QScrollArea(); scroll_k.setWidgetResizable(True); scroll_k.setFrameShape(QFrame.Shape.NoFrame)
-        self.sel_h = KanaGroupSelector("hiragana"); scroll_h.setWidget(self.sel_h)
-        self.sel_k = KanaGroupSelector("katakana"); scroll_k.setWidget(self.sel_k)
-        script_tabs.addTab(scroll_h, "  ひ  Hiragana  ")
-        script_tabs.addTab(scroll_k, "  カ  Katakana  ")
-        root.addWidget(script_tabs)
-        self.script_tabs = script_tabs
+        t = QLabel("🔤  Quiz Kana")
+        t.setObjectName("title"); ll.addWidget(t)
+        ll.addWidget(h_sep())
 
-        # Phases à activer
-        ph_box = QGroupBox("Phases d'entraînement")
-        ph_lay = QHBoxLayout(ph_box)
+        # Script selector (2 gros boutons)
+        script_lbl = QLabel("Script")
+        script_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        ll.addWidget(script_lbl)
+
+        script_row = QHBoxLayout(); script_row.setSpacing(8)
+        self.btn_hira = QPushButton("ひ  Hiragana")
+        self.btn_kata = QPushButton("カ  Katakana")
+        for b in (self.btn_hira, self.btn_kata):
+            b.setCheckable(True)
+            b.setFixedHeight(40)
+            b.setStyleSheet(f"""
+                QPushButton {{
+                    background:{BG3}; color:{TEXT_DIM}; border:1px solid #252540;
+                    border-radius:8px; font-size:13px; font-weight:bold;
+                }}
+                QPushButton:checked {{
+                    background:{ACCENT2}22; color:{ACCENT2};
+                    border:1px solid {ACCENT2};
+                }}
+                QPushButton:hover {{ background:#1e2a40; color:{TEXT}; }}
+            """)
+        self.btn_hira.setChecked(True)
+        self.btn_hira.clicked.connect(lambda: self._switch_script("hiragana"))
+        self.btn_kata.clicked.connect(lambda: self._switch_script("katakana"))
+        script_row.addWidget(self.btn_hira); script_row.addWidget(self.btn_kata)
+        ll.addLayout(script_row)
+
+        # Phases
+        phase_lbl = QLabel("Phases d'entraînement")
+        phase_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        ll.addWidget(phase_lbl)
+
         self.phase_checks = []
-        for i, (ph, desc) in enumerate(KanaQuizSession.PHASES):
-            chk = QCheckBox(f"{ph}")
+        phase_descs = [
+            ("Phase 1", "QCM : Kana → Romaji"),
+            ("Phase 2", "QCM : Romaji → Kana"),
+            ("Phase 3", "Écriture : Kana → Romaji"),
+            ("Phase 4", "Mot composé → Romaji"),
+        ]
+        for i, (ph, desc) in enumerate(phase_descs):
+            chk = QCheckBox(f"{ph}  –  {desc}")
             chk.setToolTip(desc); chk.setChecked(i < 2)
-            self.phase_checks.append(chk); ph_lay.addWidget(chk)
-        root.addWidget(ph_box)
+            chk.setStyleSheet("font-size:12px;")
+            self.phase_checks.append(chk); ll.addWidget(chk)
 
-        self.start_btn = accent_btn("▶  Démarrer le quiz Kana")
+        ll.addWidget(h_sep())
+
+        # Sélection rapide
+        sel_lbl = QLabel("Sélection rapide")
+        sel_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        ll.addWidget(sel_lbl)
+
+        sel_row = QHBoxLayout(); sel_row.setSpacing(8)
+        b_all  = QPushButton("☑ Tout")
+        b_none = QPushButton("☐ Rien")
+        for b in (b_all, b_none):
+            b.setFixedHeight(32)
+            b.setStyleSheet(f"font-size:12px; padding:4px 12px; border-radius:7px;")
+        b_all.clicked.connect(self._select_all)
+        b_none.clicked.connect(self._select_none)
+        sel_row.addWidget(b_all); sel_row.addWidget(b_none); sel_row.addStretch()
+        ll.addLayout(sel_row)
+
+        self.info_kana = QLabel("0 kana sélectionné")
+        self.info_kana.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px;")
+        ll.addWidget(self.info_kana)
+
+        ll.addStretch()
+
+        self.start_btn = accent_btn("▶  Démarrer")
+        self.start_btn.setFixedHeight(44)
         self.start_btn.clicked.connect(self._start_session)
-        root.addWidget(self.start_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        ll.addWidget(self.start_btn)
 
-        self.info_kana = QLabel("")
-        self.info_kana.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
-        self.info_kana.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(left)
+
+        # ── PANNEAU DROIT : grille kana ───────────────────────────────────────
+        right = QWidget()
+        right.setStyleSheet("background:transparent;")
+        rl = QVBoxLayout(right); rl.setContentsMargins(16,16,16,16); rl.setSpacing(10)
+
+        grid_title = QLabel("Groupes à réviser")
+        grid_title.setStyleSheet(f"color:{TEXT_DIM}; font-size:11px; font-weight:bold; letter-spacing:1px;")
+        rl.addWidget(grid_title)
+
+        # Grille kana compacte (boutons 44x44)
+        self.grid_widget = QWidget()
+        rl.addWidget(self.grid_widget)
+        rl.addStretch()
+
+        # Init avec hiragana
+        self._current_script = "hiragana"
+        self.sel_h = KanaGroupSelector("hiragana")
+        self.sel_k = KanaGroupSelector("katakana")
         self.sel_h.selection_changed.connect(self._update_kana_count)
         self.sel_k.selection_changed.connect(self._update_kana_count)
-        root.addWidget(self.info_kana)
-        root.addStretch()
+        self._active_selector = self.sel_h
 
+        # Remplir la grille avec le sélecteur courant
+        self._refresh_grid()
+
+        root.addWidget(right)
         self.stack.addWidget(sel_w)
 
+    def _refresh_grid(self):
+        """Remet le sélecteur kana courant dans le panneau droit."""
+        # Approche propre sans sip : utiliser un QStackedWidget interne
+        if not hasattr(self, "_grid_stack"):
+            # Créer le stack la première fois
+            self._grid_stack = QStackedWidget(self.grid_widget)
+            self._grid_stack.addWidget(self.sel_h)   # index 0
+            self._grid_stack.addWidget(self.sel_k)   # index 1
+            lay = QVBoxLayout(self.grid_widget)
+            lay.setContentsMargins(0,0,0,0); lay.setSpacing(0)
+            lay.addWidget(self._grid_stack)
+
+        idx = 0 if self._active_selector is self.sel_h else 1
+        self._grid_stack.setCurrentIndex(idx)
+        self._update_kana_count()
+
+    def _switch_script(self, script: str):
+        self._current_script = script
+        self._active_selector = self.sel_h if script == "hiragana" else self.sel_k
+        self.btn_hira.setChecked(script == "hiragana")
+        self.btn_kata.setChecked(script == "katakana")
+        self._refresh_grid()
+
+    def _select_all(self):
+        self._active_selector._select_all()
+
+    def _select_none(self):
+        self._active_selector._select_none()
+
     def _update_kana_count(self):
-        script = "hiragana" if self.script_tabs.currentIndex() == 0 else "katakana"
-        sel    = self.sel_h if script == "hiragana" else self.sel_k
-        n = len(sel.get_selected_kana())
+        n = len(self._active_selector.get_selected_kana())
         self.info_kana.setText(f"{n} kana sélectionné(s)")
 
     def _start_session(self):
-        script  = "hiragana" if self.script_tabs.currentIndex() == 0 else "katakana"
-        sel     = self.sel_h if script == "hiragana" else self.sel_k
-        kana    = sel.get_selected_kana()
-        phases  = [i for i, chk in enumerate(self.phase_checks) if chk.isChecked()]
+        kana   = self._active_selector.get_selected_kana()
+        phases = [i for i, chk in enumerate(self.phase_checks) if chk.isChecked()]
         if not kana:
             QMessageBox.warning(self, "Aucun kana", "Sélectionnez au moins un groupe de kana.")
             return
@@ -2140,83 +2453,62 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Gaku  —  V2")
-        logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
-        if logo_path.exists():
-            self.setWindowIcon(QIcon(str(logo_path)))
-        self.setMinimumSize(1000, 800); self.resize(1060, 860)
+        ico_path = Path(__file__).parent / "img assets" / "GakuLogo.ico"
+        png_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
+        if ico_path.exists():
+            self.setWindowIcon(QIcon(str(ico_path)))
+        elif png_path.exists():
+            self.setWindowIcon(QIcon(str(png_path)))
+        self.setMinimumSize(1000, 700); self.resize(1100, 840)
         self._build()
 
     def _build(self):
         central = QWidget(); self.setCentralWidget(central)
-        root    = QVBoxLayout(central); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
 
-        # ── Header ────────────────────────────────────────────────────────────
-        header = QWidget(); header.setFixedHeight(56)
-        header.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {BG3},stop:1 {BG4});")
-        
-        # On ajuste le layout du header pour accueillir le logo
-        hl = QHBoxLayout(header); hl.setContentsMargins(15,0,22,0); hl.setSpacing(12)
-        
-        # --- Bloc Logo Gaku ---
-        logo_container = QWidget()
-        logo_lay = QHBoxLayout(logo_container); logo_lay.setContentsMargins(0,0,0,0); logo_lay.setSpacing(10)
-        
-        # Image du logo
-        logo_img = QLabel()
-        logo_path = Path(__file__).parent / "img assets" / "GakuLogo.png"
-        if logo_path.exists():
-            pix = QPixmap(str(logo_path)).scaled(55, 55, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            logo_img.setPixmap(pix)
-        else:
-            logo_img.setText("🎌") 
-            logo_img.setStyleSheet("font-size:24px;")
-        
-        logo_lay.addWidget(logo_img)
-        
-        # Texte "GAKU"
-        logo_txt = QLabel("GAKU")
-        logo_txt.setStyleSheet("font-size:22px; font-weight:bold; color:#fff; letter-spacing:2px;")
-        logo_lay.addWidget(logo_txt)
-        
-        hl.addWidget(logo_container)
-        hl.addStretch()
-        ver = QLabel("V2.0"); ver.setStyleSheet(f"color:{TEXT_DIM}; font-size:12px; font-weight:bold;")
-        hl.addWidget(ver); root.addWidget(header)
+        # ── Layout racine : sidebar + contenu (aucune gap header/tabs) ────────
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0,0,0,0); root.setSpacing(0)
 
-        # ── Tabs ──────────────────────────────────────────────────────────────
-        self.tabs = QTabWidget(); self.tabs.setDocumentMode(True)
+        # Sidebar
+        self.sidebar = SideBar()
+        self.sidebar.page_changed.connect(self._on_page)
+        root.addWidget(self.sidebar)
 
-        self.quiz_w    = QuizWidget()
-        self.kana_w    = KanaQuizWidget()
-        self.kanji_w   = KanjiWidget()
-        self.cards_w   = CardsWidget()
-        self.stats_w   = StatsWidget()
-        self.import_w  = ImportWidget()
-        self.settings_w= SettingsWidget()
+        # Zone de contenu
+        self.stack = QStackedWidget()
+        self.stack.setStyleSheet("background:transparent;")
+        root.addWidget(self.stack)
 
-        for widget, label in [
-            (self.quiz_w,    "  🎯  Quiz  "),
-            (self.kana_w,    "  🔤  Kana  "),
-            (self.kanji_w,   "  🈯  Kanji  "),
-            (self.cards_w,   "  📚  Mes Cartes  "),
-            (self.stats_w,   "  📊  Stats  "),
-            (self.import_w,  "  📥  Importer  "),
-            (self.settings_w,"  ⚙️  Paramètres  "),
-        ]:
-            self.tabs.addTab(widget, label)
+        # Pages
+        self.quiz_w     = QuizWidget()
+        self.kana_w     = KanaQuizWidget()
+        self.kanji_w    = KanjiWidget()
+        self.cards_w    = CardsWidget()
+        self.stats_w    = StatsWidget()
+        self.import_w   = ImportWidget()
+        self.settings_w = SettingsWidget()
+
+        for w in [self.quiz_w, self.kana_w, self.kanji_w, self.cards_w,
+                  self.stats_w, self.import_w, self.settings_w]:
+            self.stack.addWidget(w)
 
         self.import_w.imported.connect(self._on_import)
-        self.tabs.currentChanged.connect(self._on_tab)
-        root.addWidget(self.tabs)
 
-    def _on_import(self):
-        self.quiz_w.refresh(); self.cards_w.refresh(); self.stats_w.refresh()
+        # Sélectionner Quiz par défaut
+        self.sidebar.select(0)
 
-    def _on_tab(self, idx: int):
-        w = self.tabs.widget(idx)
+    def _on_page(self, idx: int):
+        self.stack.setCurrentIndex(idx)
+        # Refresh si nécessaire
+        pages = [self.quiz_w, self.kana_w, self.kanji_w, self.cards_w,
+                 self.stats_w, self.import_w, self.settings_w]
+        w = pages[idx]
         if w is self.cards_w:   self.cards_w.refresh()
         elif w is self.stats_w: self.stats_w.refresh()
         elif w is self.quiz_w:  self.quiz_w.refresh()
+
+    def _on_import(self):
+        self.quiz_w.refresh(); self.cards_w.refresh(); self.stats_w.refresh()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
