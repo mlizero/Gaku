@@ -639,9 +639,10 @@ class QuizConfigWidget(QWidget):
 class QuizSessionWidget(QWidget):
     session_ended = pyqtSignal(dict)
 
-    def __init__(self, config: dict, parent=None):
+    def __init__(self, config: dict, resume_state: dict = None, parent=None):
         super().__init__(parent)
         self.config     = config
+        self.resume_state = resume_state
         self.words      = []
         self.cur        = 0
         self.correct    = 0
@@ -664,6 +665,17 @@ class QuizSessionWidget(QWidget):
 
         # ── Top bar ───────────────────────────────────────────────────────────
         top = QHBoxLayout()
+        # --- NOUVEAU BOUTON PAUSE ---
+        self.btn_pause = QPushButton("⏸️ Pause")
+        self.btn_pause.setFixedWidth(100)
+        self.btn_pause.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pause.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {ORANGE}; border: 2px solid #332a0d; border-radius: 8px; font-weight: bold; }}
+            QPushButton:hover {{ background: {ORANGE}; color: #fff; border: 2px solid {ORANGE}; }}
+        """)
+        self.btn_pause.clicked.connect(self._pause)
+        top.addWidget(self.btn_pause)
+        # -----------------------------
         self.btn_quit = QPushButton("✕ Quitter")
         self.btn_quit.setFixedWidth(110)
         self.btn_quit.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -790,20 +802,33 @@ class QuizSessionWidget(QWidget):
     # ── Logique ───────────────────────────────────────────────────────────────
 
     def _load_words(self):
-        cfg   = self.config
-        limit = 500 if self.is_infini else cfg["size"]
-        self.words = list(db.get_words_for_session(
-            cfg["famille"], limit, cfg["mode"], cfg.get("focus_only", False)
-        ))
-        random.shuffle(self.words)
-        if not self.words:
-            QMessageBox.warning(self, "Aucun mot",
-                "Aucun mot disponible pour ces paramètres.")
-            self.session_ended.emit({"total":0,"correct":0,"pct":0})
-            return
-        self.session_id = db.create_session(cfg["mode"], cfg.get("famille") or "all")
-        self._update_progress()
-        self._show_q()
+        if self.resume_state:
+            # Si on reprend une session en pause
+            self.words = self.resume_state["words"]
+            self.cur = self.resume_state["cur"]
+            self.correct = self.resume_state["correct"]
+            self.session_id = self.resume_state["session_id"]
+            if timer_enabled():
+                self._timer_val = self.resume_state.get("timer_val", timer_secs() * 10)
+                self._resumed_timer = True # Drapeau pour ne pas réinitialiser le timer
+            self._update_progress()
+            self._show_q()
+        else:
+            # Nouvelle session (ton code actuel)
+            cfg   = self.config
+            limit = 500 if self.is_infini else cfg["size"]
+            self.words = list(db.get_words_for_session(
+                cfg["famille"], limit, cfg["mode"], cfg.get("focus_only", False)
+            ))
+            random.shuffle(self.words)
+            if not self.words:
+                QMessageBox.warning(self, "Aucun mot", "Aucun mot disponible pour ces paramètres.")
+                self.session_ended.emit({"total":0,"correct":0,"pct":0, "paused": False})
+                return
+            # On passe maintenant 'cfg' à create_session pour pouvoir Réessayer plus tard !
+            self.session_id = db.create_session(cfg["mode"], cfg.get("famille") or "all", cfg)
+            self._update_progress()
+            self._show_q()
 
     def _show_q(self):
         if self.cur >= len(self.words):
@@ -878,7 +903,12 @@ class QuizSessionWidget(QWidget):
         use_timer = timer_enabled()
         self.timer_bar.setVisible(use_timer)
         if use_timer:
-            self._timer_val = timer_secs() * 10
+            if not hasattr(self, '_resumed_timer') or not self._resumed_timer:
+                self._timer_val = timer_secs() * 10
+            else:
+                self._resumed_timer = False # On éteint le drapeau
+
+            self.timer_bar.setRange(0, timer_secs() * 10)
             self.timer_bar.setRange(0, self._timer_val)
             self.timer_bar.setValue(self._timer_val)
             self._timer.start(100)
@@ -986,12 +1016,23 @@ class QuizSessionWidget(QWidget):
         if self.cur == expected_index:
             self._play_tts()
 
+    def _pause(self):
+        self._timer.stop()
+        state = {
+            "words": self.words, "cur": self.cur, "correct": self.correct,
+            "session_id": self.session_id, "timer_val": getattr(self, "_timer_val", 0)
+        }
+        db.pause_session(self.session_id, len(self.words), self.correct, state)
+        QMessageBox.information(self, "Quiz en pause", 
+            "La session a été mise en pause.\nVous la retrouverez dans l'onglet Statistiques (Historique) pour la continuer.")
+        self.session_ended.emit({"total": 0, "correct": 0, "pct": 0, "paused": True})
+
     def _end(self):
         self._timer.stop()
         total = self.cur; pct = round(self.correct/total*100) if total else 0
         if self.session_id:
             db.finish_session(self.session_id, total, self.correct)
-        self.session_ended.emit({"total":total,"correct":self.correct,"pct":pct})
+        self.session_ended.emit({"total":total,"correct":self.correct,"pct":pct, "paused": False})
 
     # ── Animations ────────────────────────────────────────────────────────────
 
@@ -1033,15 +1074,21 @@ class QuizWidget(QWidget):
         self.config_w.start_quiz.connect(self._start)
         self.stack.addWidget(self.config_w)
 
-    def _start(self, cfg: dict):
+    def _start(self, cfg: dict, resume_state: dict = None):
+        if resume_state == {}: resume_state = None
         if self.session:
             self.stack.removeWidget(self.session); self.session.deleteLater()
-        self.session = QuizSessionWidget(cfg)
+        self.session = QuizSessionWidget(cfg, resume_state)
         self.session.session_ended.connect(self._on_end)
         self.stack.addWidget(self.session)
         self.stack.setCurrentWidget(self.session)
 
     def _on_end(self, res: dict):
+        if res.get("paused"):
+            self.config_w.refresh_familles()
+            self.stack.setCurrentWidget(self.config_w)
+            return
+            
         total, correct, pct = res["total"], res["correct"], res["pct"]
         if total > 0:
             emoji = "🏆" if pct >= 80 else "📚" if pct >= 60 else "💪"
@@ -2326,6 +2373,8 @@ class SessionDetailDialog(QDialog):
 
 
 class StatsWidget(QWidget):
+    request_quiz_action = pyqtSignal(dict, dict)
+
     def __init__(self, parent=None):
         super().__init__(parent); self._build()
 
@@ -2466,33 +2515,45 @@ class StatsWidget(QWidget):
             hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents) # Action
 
             for r,s in enumerate(sess):
-                # 1. On augmente la hauteur de la ligne (de 36 à 44)
-                tbl.setRowHeight(r, 44) 
+                tbl.setRowHeight(r, 44)
                 
                 date_s = s.get("date_debut","")[:16]
                 total_q= s.get("total_questions",0); total_c=s.get("total_correct",0)
                 pct_s  = f"{round(total_c/total_q*100)}%" if total_q else "—"
-                for c,v in enumerate([date_s, s.get("mode",""), s.get("filtre",""),
-                                       str(total_q), f"{total_c}/{total_q} ({pct_s})"]):
+                
+                # Gestion du statut Pause vs Terminé
+                status = s.get("status", "finished")
+                status_lbl = "⏸️ En pause" if status == "paused" else "✅ Terminé"
+                
+                for c,v in enumerate([date_s, status_lbl, s.get("filtre",""), str(total_q), f"{total_c}/{total_q} ({pct_s})"]):
                     tbl.setItem(r,c,QTableWidgetItem(v))
 
-                # --- Bouton Supprimer Ligne ---
+                # --- BOUTONS D'ACTIONS DYNAMIQUES ---
+                aw = QWidget(); al = QHBoxLayout(aw); al.setContentsMargins(4,2,4,2); al.setSpacing(6)
+                sid = s.get("id")
+                
+                if status == "paused":
+                    btn_resume = QPushButton("▶️ Reprendre")
+                    btn_resume.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn_resume.setStyleSheet(f"background:{GREEN}33; color:{GREEN}; font-size:12px; font-weight:bold; border-radius:6px; padding:6px;")
+                    btn_resume.clicked.connect(lambda *args, sess=s: self._resume_session(sess))
+                    al.addWidget(btn_resume)
+                else:
+                    btn_retry = QPushButton("🔄 Réessayer")
+                    btn_retry.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn_retry.setStyleSheet(f"background:{ACCENT2}33; color:{ACCENT2}; font-size:12px; font-weight:bold; border-radius:6px; padding:6px;")
+                    btn_retry.clicked.connect(lambda *args, sess=s: self._retry_session(sess))
+                    al.addWidget(btn_retry)
+                
+                # Le bouton Supprimer
                 del_btn = QPushButton("✕")
-                # 2. On rend le bouton un poil plus grand pour cliquer facilement
-                del_btn.setFixedSize(32, 32) 
+                del_btn.setFixedSize(30, 30)
                 del_btn.setToolTip("Supprimer cette session")
                 del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                # 3. On ajuste la police et le design du bouton
-                del_btn.setStyleSheet(f"background:#3a0d0d; color:{RED}; font-size:16px; font-weight:bold; border-radius:8px; padding:0;")
-                
-                sid = s.get("id")
+                del_btn.setStyleSheet(f"background:#3a0d0d; color:{RED}; font-size:14px; font-weight:bold; border-radius:6px; padding:0;")
                 del_btn.clicked.connect(lambda *args, s_id=sid: self._delete_session(s_id))
+                al.addWidget(del_btn)
                 
-                aw = QWidget()
-                al = QHBoxLayout(aw)
-                # 4. On met les marges à 0 pour que le layout n'écrase pas le bouton !
-                al.setContentsMargins(0, 0, 0, 0) 
-                al.addWidget(del_btn, alignment=Qt.AlignmentFlag.AlignCenter)
                 tbl.setCellWidget(r, 5, aw)
 
             def _show_detail(row, col, sess=sess):
@@ -2525,6 +2586,27 @@ class StatsWidget(QWidget):
             db.clear_all_sessions()
             self.refresh()
 
+    def _resume_session(self, sess):
+        cfg_str = sess.get("config") or "{}"
+        state_str = sess.get("state") or "{}"
+        try:
+            cfg = json.loads(cfg_str)
+            state = json.loads(state_str)
+            if not cfg or not state: raise ValueError
+        except Exception:
+            QMessageBox.warning(self, "Erreur", "Données de session corrompues ou manquantes.")
+            return
+        self.request_quiz_action.emit(cfg, state)
+        
+    def _retry_session(self, sess):
+        cfg_str = sess.get("config") or "{}"
+        try:
+            cfg = json.loads(cfg_str)
+            if not cfg: raise ValueError
+        except Exception:
+            QMessageBox.warning(self, "Erreur", "Configuration introuvable.\n(Ancienne session V1 ?)")
+            return
+        self.request_quiz_action.emit(cfg, {})
 
 # ══════════════════════════════════════════════════════════════════════════════
 # ONGLET IMPORTATION
@@ -2723,6 +2805,7 @@ class MainWindow(QMainWindow):
         self.kanji_w    = KanjiWidget()
         self.cards_w    = CardsWidget()
         self.stats_w    = StatsWidget()
+        self.stats_w.request_quiz_action.connect(self._handle_quiz_action)
         self.import_w   = ImportWidget()
         self.settings_w = SettingsWidget()
 
@@ -2744,6 +2827,10 @@ class MainWindow(QMainWindow):
         if w is self.cards_w:   self.cards_w.refresh()
         elif w is self.stats_w: self.stats_w.refresh()
         elif w is self.quiz_w:  self.quiz_w.refresh()
+
+    def _handle_quiz_action(self, cfg: dict, state: dict):
+        self.sidebar.select(0)
+        self.quiz_w._start(cfg, state)
 
     def _on_import(self):
         self.quiz_w.refresh(); self.cards_w.refresh(); self.stats_w.refresh()
