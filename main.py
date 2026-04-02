@@ -2486,7 +2486,7 @@ class StatsWidget(QWidget):
         sl = QLabel("Sessions récentes (Double-cliquez pour voir le détail)")
         sl.setStyleSheet("font-size:15px; font-weight:bold;")
         header_row.addWidget(sl)
-        header_row.addStretch()
+        header_row.addStretch() 
 
         btn_reset = QPushButton("🗑️ Tout effacer")
         btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
