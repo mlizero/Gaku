@@ -967,6 +967,9 @@ class AnkiSessionWidget(QWidget):
         self.reveal_lbl.setVisible(True)
         self.flip_btn.setVisible(False)
         self.rate_w.setVisible(True)
+        
+        if auto_tts():
+            QTimer.singleShot(300, self._play_tts)
 
     def _rate(self, delta):
         w = self.words[self.cur]
@@ -1316,7 +1319,7 @@ class QuizSessionWidget(QWidget):
         if auto_tts():
             expected_cur = self.cur
             delay = 1000 if ok else 1150
-            QTimer.singleShot(delay, lambda: self._play_tts_safe(expected_cur))
+            QTimer.singleShot(delay, lambda c=expected_cur: self._play_tts_safe(c))
 
         self._update_progress()
         if self.is_infini and not ok:
@@ -1756,9 +1759,9 @@ class KanaQuizSession(QWidget):
         self.btn_next.setVisible(True)
 
         if auto_tts():
-            expected_idx = self.q_idx
+            expected_idx = self.q_idx 
             delay = 1000 if ok else 1200
-            QTimer.singleShot(delay, lambda: self._play_tts_safe(expected_idx))
+            QTimer.singleShot(delay, lambda c=expected_idx: self._play_tts_safe(c))
 
     def _next(self):
         self.q_idx += 1
