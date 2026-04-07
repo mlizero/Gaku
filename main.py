@@ -3558,6 +3558,27 @@ class SettingsWidget(QWidget):
         self.save_lbl.setText("✅  Paramètres sauvegardés !")
         QTimer.singleShot(3000, lambda: self.save_lbl.setText(""))
 
+    def has_unsaved_changes(self) -> bool:
+        """Vérifie si les options à l'écran diffèrent de la configuration enregistrée."""
+        if self.sfx_chk.isChecked() != bool(self.s.value("sfx_enabled", True, type=bool)): return True
+        if self.sfx_vol.value() != self.s.value("sfx_volume", 70, type=int): return True
+        if self.auto_tts_chk.isChecked() != bool(self.s.value("auto_tts", False, type=bool)): return True
+        if self.tts_vol.value() != self.s.value("tts_volume", 80, type=int): return True
+        if self.timer_chk.isChecked() != bool(self.s.value("timer_enabled", False, type=bool)): return True
+        if self.timer_sp.value() != self.s.value("timer_seconds", 10, type=int): return True
+        if self.rev_cb.currentIndex() != self.s.value("reverse_display", 0, type=int): return True
+        return False
+
+    def refresh(self):
+        """Restaure visuellement les valeurs sauvegardées si l'utilisateur quitte sans enregistrer."""
+        self.sfx_chk.setChecked(bool(self.s.value("sfx_enabled", True, type=bool)))
+        self.sfx_vol.setValue(self.s.value("sfx_volume", 70, type=int))
+        self.auto_tts_chk.setChecked(bool(self.s.value("auto_tts", False, type=bool)))
+        self.tts_vol.setValue(self.s.value("tts_volume", 80, type=int))
+        self.timer_chk.setChecked(bool(self.s.value("timer_enabled", False, type=bool)))
+        self.timer_sp.setValue(self.s.value("timer_seconds", 10, type=int))
+        self.rev_cb.setCurrentIndex(self.s.value("reverse_display", 0, type=int))
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # FENÊTRE PRINCIPALE (V3 — 9 pages)
@@ -3614,6 +3635,24 @@ class MainWindow(QMainWindow):
         self.sidebar.select(0)
 
     def _on_page(self, idx: int):
+        current_idx = self.stack.currentIndex()
+        current_widget = self.stack.currentWidget()
+        
+        if current_widget == getattr(self, "settings_w", None) and idx != current_idx:
+            if hasattr(self.settings_w, "has_unsaved_changes") and self.settings_w.has_unsaved_changes():
+                rep = QMessageBox.question(
+                    self, "Modifications non enregistrées",
+                    "Vous avez des modifications non enregistrées.\nVoulez-vous vraiment quitter sans sauvegarder ?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                )
+                if rep == QMessageBox.StandardButton.No:
+                    self.sidebar.blockSignals(True)
+                    self.sidebar.select(current_idx)
+                    self.sidebar.blockSignals(False)
+                    return
+                else:
+                    self.settings_w.refresh()
+
         self.stack.setCurrentIndex(idx)
         pages = [self.quiz_w, self.kana_w, self.kanji_w, self.decks_w,
                  self.numbers_w, self.grammar_w,
@@ -3639,12 +3678,46 @@ class MainWindow(QMainWindow):
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id:
             db.set_active_profile(dlg.selected_id)
             db.migrate_orphan_words(dlg.selected_id)
-            p = db.get_active_profile()
-            self.setWindowTitle(f"Gaku — V3 — {p['name'] if p else ''}")
-            self.settings_w.profile_lbl.setText(p["name"] if p else "—")
-            self.quiz_w.refresh()
-            self.decks_w.refresh()
-            self.stats_w.refresh()
+            QMessageBox.information(self, "Changement de profil", "Le profil a bien été chargé !")
+            QTimer.singleShot(50, self._rebuild_ui)
+    
+    def _rebuild_ui(self):
+        """Détruit toutes les pages actuelles et les recrée pour vider tous les caches."""
+        
+        # 1. Mise à jour du titre de la fenêtre
+        p = db.get_active_profile()
+        self.setWindowTitle(f"Gaku — V3 — {p['name'] if p else ''}")
+
+        # 2. On vide entièrement le conteneur principal (supprime les anciens widgets)
+        while self.stack.count():
+            widget = self.stack.widget(0)
+            self.stack.removeWidget(widget)
+            widget.deleteLater()
+
+        # 3. On recrée TOUTES les pages de zéro (avec les données du nouveau profil !)
+        self.quiz_w     = QuizWidget()
+        self.kana_w     = KanaQuizWidget()
+        self.kanji_w    = KanjiWidget()
+        self.decks_w    = DecksWidget()
+        self.numbers_w  = NumbersWidget()
+        self.grammar_w  = GrammarWidget()
+        self.stats_w    = StatsWidget()
+        self.stats_w.request_quiz_action.connect(self._handle_quiz_action)
+        self.import_w   = ImportWidget()
+        self.settings_w = SettingsWidget()
+        self.settings_w.switch_profile_signal.connect(self._switch_profile)
+
+        for w in [self.quiz_w, self.kana_w, self.kanji_w, self.decks_w,
+                  self.numbers_w, self.grammar_w,
+                  self.stats_w, self.import_w, self.settings_w]:
+            self.stack.addWidget(w)
+
+        self.import_w.imported.connect(self._on_import)
+
+        self.sidebar.blockSignals(True)
+        self.sidebar.select(0)
+        self.sidebar.blockSignals(False)
+        self.stack.setCurrentIndex(0)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
