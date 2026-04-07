@@ -760,8 +760,37 @@ class QuizConfigWidget(QWidget):
         self.info_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:15px;")
         self.info_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.info_lbl)
+        
+        self.mode_desc_lbl = QLabel("")
+        self.mode_desc_lbl.setStyleSheet(f"color:{ACCENT2}; font-size:14px; font-style:italic; margin-top: 10px;")
+        self.mode_desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mode_desc_lbl.setWordWrap(True)
+        root.addWidget(self.mode_desc_lbl)
+        
+        self.mode_cb.currentIndexChanged.connect(self._update_mode_desc)
 
+        self._update_info()
         self.refresh_familles()
+        self._update_mode_desc()
+    
+    def _update_mode_desc(self):
+        """Met à jour le texte explicatif en fonction du mode choisi."""
+        mode = self.mode_cb.currentText()
+        
+        if "Smart SRS" in mode:
+            self.mode_desc_lbl.setText("💡 Smart SRS : Fait ressortir en priorité les cartes selon votre niveau de maîtrise pour une mémorisation optimale au fil du temps.")
+            self.mode_desc_lbl.setVisible(True)
+        elif "Aléatoire" in mode:
+            self.mode_desc_lbl.setText("🎲 Aléatoire : Mélange et tire les cartes complètement au hasard dans le deck sélectionné.")
+            self.mode_desc_lbl.setVisible(True)
+        elif "Mort Subite" in mode:
+            self.mode_desc_lbl.setText("💀 Mort Subite : La moindre erreur termine immédiatement la session ! Parfait pour tester vos réflexes.")
+            self.mode_desc_lbl.setVisible(True)
+        elif "Anki" in mode:
+            self.mode_desc_lbl.setText("🔄 Mode Anki : Auto-évaluation. Révélez la traduction vous-même et notez votre difficulté de mémorisation.")
+            self.mode_desc_lbl.setVisible(True)
+        else:
+            self.mode_desc_lbl.setVisible(False)
 
     def refresh_familles(self):
         self.deck_cb.blockSignals(True)
