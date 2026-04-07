@@ -2181,7 +2181,102 @@ class EditWordDialog(QDialog):
             "romaji": self.f_romaji.text().strip(), "traduction": self.f_trad.text().strip(),
             "famille": self.f_fam.text().strip() or "Autre", "sens_exemple": self.f_sens.text().strip(),
         }
+    
+class ResponsiveGrid(QWidget):
+    """Une grille qui s'adapte automatiquement à la largeur de la fenêtre."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.items = []
+        self.grid = QGridLayout(self)
+        self.grid.setSpacing(20) 
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
+    def addWidget(self, widget):
+        self.items.append(widget)
+        self.relayout()
+
+    def clear(self):
+        self.items.clear()
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.relayout()
+
+    def relayout(self):
+        if not self.items: return
+        
+        # On regarde la largeur de la fenêtre (ou du scroll parent)
+        aw = self.parentWidget().width() if self.parentWidget() else self.width()
+        
+        # Sécurité au lancement : si la fenêtre n'est pas encore dessinée (aw < 100),
+        # on force 3 colonnes pour éviter le bug du "1 seul deck empilé".
+        if aw < 100:
+            cols = 3
+        else:
+            # 320 (largeur animation) + 20 (espacement) = 340
+            cols = max(1, aw // 340) 
+        
+        for i, widget in enumerate(self.items):
+            self.grid.removeWidget(widget)
+            self.grid.addWidget(widget, i // cols, i % cols)
+
+class FannedDeckWidget(QWidget):
+    """Dessine un effet de cartes empilées en éventail très serré."""
+    def __init__(self, is_library=False, card_count=0, parent=None):
+        super().__init__(parent)
+        # La zone transparente reste large, mais l'éventail sera plus compact
+        self.setFixedSize(320, 270)
+        self.is_library = is_library
+        self.card_count = card_count
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w, h = self.width(), self.height()
+        
+        # Dimensions originales pour la largeur (210) et augmentées pour la hauteur (190)
+        card_w, card_h = 210, 190 
+        cx, cy = (w - card_w) // 2, 35 
+        
+        # Le point de pivot est abaissé pour garder l'effet serré en bas
+        pivot_x, pivot_y = w / 2, h + 120 
+
+        # --- LOGIQUE DYNAMIQUE : Angles extrêmement resserrés ---
+        if self.card_count <= 50:
+            angles = [-4, 4, 0] # 3 cartes
+        elif self.card_count <= 200:
+            angles = [-6, 6, -3, 3, 0] # 5 cartes
+        else:
+            # Même avec 7 cartes, l'angle max ne dépasse pas 8 degrés !
+            angles = [-8, 8, -5, 5, -2, 2, 0] 
+
+        def draw_card(angle, bg_color, border_color):
+            p.save()
+            p.translate(pivot_x, pivot_y)
+            p.rotate(angle)
+            p.translate(-pivot_x, -pivot_y)
+            p.setBrush(QColor(bg_color))
+            p.setPen(QPen(QColor(border_color), 1.5))
+            p.drawRoundedRect(cx, cy, card_w, card_h, 12, 12)
+            p.restore()
+
+        # Bordure cyan pour la Bibliothèque, gris clair pour les decks personnels
+        border_front = ACCENT2 if self.is_library else "#5c5c7a"
+        
+        for i, angle in enumerate(angles):
+            if angle == 0:
+                # La carte principale (sur le dessus)
+                draw_card(angle, BG2, border_front)
+            else:
+                # Cartes en arrière-plan, plus sombres
+                bg = "#15152a" if i % 2 == 0 else "#1a1a30"
+                draw_card(angle, bg, "#252540")
+
+        p.end()
 
 class DecksWidget(QWidget):
     """Onglet Decks — vue grille de decks + vue liste de cartes."""
@@ -2195,23 +2290,34 @@ class DecksWidget(QWidget):
         self.stack.setCurrentIndex(0)
 
     def _build_deck_list(self):
-        w = QWidget(); root = QVBoxLayout(w)
-        root.setContentsMargins(20,16,20,16); root.setSpacing(14)
+        w = QWidget()
+        root = QVBoxLayout(w)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(14)
 
         tr = QHBoxLayout()
-        t = QLabel("📦  Mes Decks"); t.setObjectName("title"); tr.addWidget(t); tr.addStretch()
+        t = QLabel("📦  Mes Decks")
+        t.setObjectName("title")
+        tr.addWidget(t)
+        tr.addStretch()
         btn_new = accent_btn("＋  Nouveau deck", ACCENT2)
-        btn_new.clicked.connect(self._new_deck); tr.addWidget(btn_new)
-        root.addLayout(tr); root.addWidget(h_sep())
+        btn_new.clicked.connect(self._new_deck)
+        tr.addWidget(btn_new)
+        root.addLayout(tr)
+        root.addWidget(h_sep())
 
         self.deck_scroll = QScrollArea()
         self.deck_scroll.setWidgetResizable(True)
         self.deck_scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
-        self.deck_container = QWidget()
-        self.deck_container.setStyleSheet("background:transparent;")
-        self.deck_lay = QGridLayout(self.deck_container)
-        self.deck_lay.setSpacing(16)
-        self.deck_scroll.setWidget(self.deck_container)
+        
+        # --- UTILISATION DE LA NOUVELLE GRILLE ADAPTATIVE ---
+        self.deck_grid = ResponsiveGrid()
+        self.deck_grid.setStyleSheet("background:transparent;")
+        
+        # C'est cette ligne qui plantait, on lui donne bien la nouvelle grille !
+        self.deck_scroll.setWidget(self.deck_grid) 
+        # ----------------------------------------------------
+
         root.addWidget(self.deck_scroll)
         self.stack.addWidget(w)
 
@@ -2300,64 +2406,81 @@ class DecksWidget(QWidget):
         self._current_deck_id = None
 
     def refresh(self):
-        # Clear deck grid
-        while self.deck_lay.count():
-            item = self.deck_lay.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
+        # On vide notre nouvelle grille adaptative
+        self.deck_grid.clear()
+        
+        # On désactive la barre de défilement horizontale
+        self.deck_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         decks = db.get_decks()
         if not decks:
             empty = QLabel("Aucun deck.\nImportez des cartes ou ajoutez un deck depuis la bibliothèque !")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setStyleSheet(f"color:{TEXT_DIM}; font-size:16px;")
-            self.deck_lay.addWidget(empty, 0, 0)
+            self.deck_grid.addWidget(empty)
         else:
-            r = c = 0
             for d in decks:
-                card = card_frame()
-                card.setFixedSize(230, 150)
-                card.setCursor(Qt.CursorShape.PointingHandCursor)
-                cl = QVBoxLayout(card); cl.setSpacing(6); cl.setContentsMargins(16,14,16,14)
+                is_lib = bool(d.get("is_library"))
+                fan_card = FannedDeckWidget(is_library=is_lib, card_count=d['card_count'])
+
+                content = QWidget(fan_card)
+                # --- NOUVELLES COORDONNÉES ET TAILLE (X=55, Y=35, W=210, H=190) ---
+                content.setGeometry(55, 35, 210, 190) 
+                cl = QVBoxLayout(content)
+                cl.setSpacing(6)
+                cl.setContentsMargins(16, 16, 16, 16)
 
                 name = QLabel(d["name"])
-                name.setStyleSheet("font-size:16px; font-weight:bold; color:#fff;")
+                name.setStyleSheet("font-size:18px; font-weight:bold; color:#fff;")
                 name.setWordWrap(True)
 
                 count = QLabel(f"📄 {d['card_count']} cartes")
                 count.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
 
-                lib_badge = QLabel("📚 Bibliothèque") if d.get("is_library") else None
+                lib_badge = QLabel("📚 Bibliothèque") if is_lib else None
                 if lib_badge:
-                    lib_badge.setStyleSheet(f"font-size:10px; color:{ACCENT2};")
+                    lib_badge.setStyleSheet(f"font-size:12px; color:{ACCENT2}; font-weight:bold;")
 
-                cl.addWidget(name); cl.addWidget(count)
+                cl.addWidget(name)
+                cl.addWidget(count)
                 if lib_badge: cl.addWidget(lib_badge)
                 cl.addStretch()
 
                 br = QHBoxLayout()
-                btn_open = QPushButton("  Ouvrir  ")
+                btn_open = QPushButton("Ouvrir")
                 btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_open.setStyleSheet(f"background:{ACCENT2}33; color:{ACCENT2}; font-weight:bold; border-radius:6px; padding:5px 14px; font-size:13px;")
+                btn_open.setStyleSheet(f"background:{ACCENT2}22; color:{ACCENT2}; font-weight:bold; border:1px solid {ACCENT2}; border-radius:6px; padding:8px 14px; font-size:14px;")
                 btn_open.clicked.connect(lambda _, did=d["id"], dn=d["name"]: self._open_deck(did, dn))
 
+                # --- BOUTONS RÉPARÉS ---
                 btn_rename = QPushButton("✎")
-                btn_rename.setFixedSize(30, 30)
+                btn_rename.setFixedSize(34, 34)
+                btn_rename.setToolTip("Renommer le deck")
                 btn_rename.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_rename.setStyleSheet(f"background:{BG4}; font-size:14px; border-radius:6px;")
+                # L'astuce magique est ici : "padding: 0;"
+                btn_rename.setStyleSheet(f"background:{BG4}; color:#ffffff; font-size:16px; border-radius:6px; padding: 0;")
                 btn_rename.clicked.connect(lambda _, did=d["id"]: self._rename_deck(did))
 
-                btn_del = QPushButton("✕")
-                btn_del.setFixedSize(30, 30)
+                btn_del = QPushButton("X") 
+                btn_del.setFixedSize(34, 34)
+                btn_del.setToolTip("Supprimer le deck")
                 btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_del.setStyleSheet(f"background:#3a0d0d; color:{RED}; font-weight:bold; border-radius:6px;")
+                # Pareil ici, on annule le padding global
+                btn_del.setStyleSheet(f"background:#3a0d0d; color:{RED}; font-size:16px; border-radius:6px; padding: 0;")
                 btn_del.clicked.connect(lambda _, did=d["id"], dn=d["name"]: self._del_deck(did, dn))
+                # --------------------------------------
 
-                br.addWidget(btn_open); br.addStretch()
-                br.addWidget(btn_rename); br.addWidget(btn_del)
+                br.addWidget(btn_open)
+                br.addStretch()
+                br.addWidget(btn_rename)
+                br.addWidget(btn_del)
                 cl.addLayout(br)
-                self.deck_lay.addWidget(card, r, c)
-                c += 1
-                if c > 3: c = 0; r += 1
+
+                self.deck_grid.addWidget(fan_card)
+
+            # --- AJOUT CRUCIAL : Forcer l'affichage une milliseconde après le chargement ---
+            # Ça corrige définitivement le bug du "1 seul deck au démarrage" !
+            QTimer.singleShot(10, self.deck_grid.relayout)
 
     def _new_deck(self):
         d = InputDialog("Nouveau Deck", "Nom du deck :", parent=self)
