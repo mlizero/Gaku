@@ -976,7 +976,7 @@ class AnkiSessionWidget(QWidget):
         db.update_srs_anki(w["id"], delta)
         old = w["niveau_maitrise"]
         new = max(0, min(old + delta, 5))
-        labels = {-1: "😰 Difficile", 0: "🤔 Correct", 1: "😄 Facile"}
+        labels = {-1: "😰 Difficile (-1)", 0: "🤔 Correct (+0)", 1: "😄 Facile (+1)"}
         colors = {-1: RED, 0: ORANGE, 1: GREEN}
         self.feedback.setText(f"{labels[delta]}  —  Niveau {old} → {new}")
         self.feedback.setStyleSheet(f"font-size:13px; color:{colors[delta]};")
@@ -2879,25 +2879,43 @@ class ActivityHeatmap(QWidget):
 
 class BarChart(QWidget):
     def __init__(self, data, colors, parent=None):
-        super().__init__(parent); self.data = data; self.colors = colors; self.setMinimumHeight(170)
+        super().__init__(parent)
+        self.data = data
+        self.colors = colors
+        self.setMinimumHeight(220) 
+
     def paintEvent(self, e):
         if not self.data: return
-        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height(); pad = 32
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        pad_b = 40
+        pad_t = 30 
+        pad_x = 20 
         max_v = max(v for _,v in self.data) or 1
-        bar_w = (w - 2*pad) / len(self.data) - 6
-        for i,(label,val) in enumerate(self.data):
-            x = pad + i*((w-2*pad)/len(self.data))
-            bar_h = (val/max_v)*(h - pad - 44); y = h - pad - bar_h
+        bar_w = (w - 2 * pad_x) / len(self.data) - 8
+        for i, (label, val) in enumerate(self.data):
+            x = pad_x + i * ((w - 2 * pad_x) / len(self.data)) + 4
+            bar_h = (val / max_v) * (h - pad_b - pad_t)
+            y = h - pad_b - bar_h
+            
             col = QColor(self.colors[i % len(self.colors)])
-            p.setBrush(QBrush(col)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(int(x),int(y),int(bar_w),int(bar_h),4,4)
-            p.setPen(QPen(QColor(TEXT))); p.setFont(QFont("Arial",9))
-            p.drawText(int(x),int(y)-4,int(bar_w),18,Qt.AlignmentFlag.AlignCenter,str(val))
-            p.setFont(QFont("Arial",8))
-            p.drawText(int(x),h-pad+4,int(bar_w),pad,Qt.AlignmentFlag.AlignCenter,str(label)[:10])
+            p.setBrush(QBrush(col))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(int(x), int(y), int(bar_w), int(bar_h), 6, 6)
+            
+            p.setPen(QPen(QColor("#ffffff"))) 
+            p.setFont(QFont("Arial", 14, QFont.Weight.Bold))
+            # Le "y - 25" permet de remonter le texte pour qu'il soit au-dessus de la colonne
+            p.drawText(int(x), int(y) - 25, int(bar_w), 20, Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignBottom, str(val))
+            
+            # 3. Dessin du LABEL (Nom du deck / famille, en bas)
+            p.setPen(QPen(QColor("#cccccc"))) # Texte gris clair
+            p.setFont(QFont("Arial", 12, QFont.Weight.Bold)) # Police agrandie à 12pt gras
+            # Je passe la limite d'affichage à 15 caractères (au lieu de 10) pour les longs noms de decks
+            p.drawText(int(x), h - pad_b + 8, int(bar_w), pad_b, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, str(label)[:15])
+            
         p.end()
-
 
 class SessionDetailDialog(QDialog):
     """Détail d'une session — mots réussis/ratés avec actions rapides (V2 intégral)."""
@@ -2995,82 +3013,112 @@ class StatsWidget(QWidget):
                 if item.widget(): item.widget().deleteLater()
 
         stats = db.get_stats()
+        self._cached_global_stats = stats # On garde ça en mémoire pour l'onglet Graphiques
+        
         total = stats["total"]; due = stats["due_today"]
-        by_lvl = stats["by_level"]; by_fam = stats["by_famille"]
+        by_deck = stats.get("by_deck", [])
         sess = stats["sessions"]; focus_c = stats["focus_count"]
 
-        mastered = sum(c for l,c in by_lvl if l==5)
-        new_w    = sum(c for l,c in by_lvl if l==0)
-
-        # ═══ VUE D'ENSEMBLE ═══
-        kpi_row = QHBoxLayout()
+        # ═════ ONGLET 1 : VUE D'ENSEMBLE ═════
+        mastered = sum(c for l,c in stats["by_level"] if l==5)
+        new_w    = sum(c for l,c in stats["by_level"] if l==0)
+        kpi_row  = QHBoxLayout()
         for val, label, color in [
-            (total, "Total", ACCENT), (due, "À réviser", ORANGE),
-            (mastered, "Maîtrisés", GREEN), (focus_c, "⭐ Focus", GOLD),
-            (new_w, "Nouveaux", ACCENT2),
+            (total,    "Total",      ACCENT),
+            (due,      "À réviser", ORANGE),
+            (mastered, "Maîtrisés", GREEN),
+            (focus_c,  "⭐ Focus",  GOLD),
+            (new_w,    "Nouveaux",  ACCENT2),
         ]:
-            c2 = card_frame(); cl2 = QVBoxLayout(c2); cl2.setSpacing(2)
-            v_l = QLabel(str(val))
-            v_l.setStyleSheet(f"font-size:32px; font-weight:bold; color:{color};")
+            c = card_frame(); cl = QVBoxLayout(c); cl.setSpacing(2)
+            v_l = QLabel(str(val)); v_l.setStyleSheet(f"font-size:32px; font-weight:bold; color:{color};")
             v_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            n_l = QLabel(label)
-            n_l.setStyleSheet(f"font-size:12px; color:{TEXT_DIM};")
+            n_l = QLabel(label); n_l.setStyleSheet(f"font-size:12px; color:{TEXT_DIM};")
             n_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cl2.addWidget(v_l); cl2.addWidget(n_l)
-            kpi_row.addWidget(c2)
+            cl.addWidget(v_l); cl.addWidget(n_l); kpi_row.addWidget(c)
         kw = QWidget(); kw.setLayout(kpi_row); self.lay_overview.addWidget(kw)
 
         pct = round(mastered/total*100) if total else 0
         pl  = QLabel(f"Progression globale  —  {mastered}/{total}  ({pct}%)")
-        pl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
-        self.lay_overview.addWidget(pl)
-        prog = QProgressBar(); prog.setRange(0, total or 1); prog.setValue(mastered)
-        prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22)
-        self.lay_overview.addWidget(prog)
+        pl.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;"); self.lay_overview.addWidget(pl)
+        prog = QProgressBar(); prog.setRange(0,total or 1); prog.setValue(mastered)
+        prog.setFormat(f"  {pct}%"); prog.setFixedHeight(22); self.lay_overview.addWidget(prog)
 
         hl = QLabel("🟩 Frise d'activité")
-        hl.setStyleSheet("font-size:15px; font-weight:bold;")
-        self.lay_overview.addWidget(hl)
-        hm = ActivityHeatmap(); hm.set_data(db.get_activity_log(365))
+        hl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_overview.addWidget(hl)
+        hm = ActivityHeatmap()
+        hm.set_data(db.get_activity_log(365)) 
         self.lay_overview.addWidget(hm)
+        
+        # --- Graphique des Decks déplacé dans l'onglet 1 ---
+        if by_deck and len(by_deck) > 1:
+            dl = QLabel("Répartition des cartes par Deck")
+            dl.setStyleSheet("font-size:18px; font-weight:bold; margin-top: 15px;")
+            self.lay_overview.addWidget(dl)
+            self.lay_overview.addWidget(BarChart([(d,c) for d,c in by_deck], [ACCENT2, GREEN, ORANGE, GOLD, ACCENT, "#9c27b0", "#ff5722"]))
+            
         self.lay_overview.addStretch()
 
-        # ═══ GRAPHIQUES ═══
-        ll = QLabel("Distribution par niveau SRS")
-        ll.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_charts.addWidget(ll)
-        lvl_d = {l:0 for l in range(6)}
-        for l,c in by_lvl: lvl_d[l] = c
-        self.lay_charts.addWidget(BarChart(
-            [(db.LEVEL_NAMES[l], lvl_d[l]) for l in range(6)], LEVEL_COLORS
-        ))
-        if by_fam:
-            fl = QLabel("Top familles")
-            fl.setStyleSheet("font-size:15px; font-weight:bold;"); self.lay_charts.addWidget(fl)
-            self.lay_charts.addWidget(BarChart(
-                [(f,c) for f,c in by_fam],
-                [ACCENT,ORANGE,GOLD,GREEN,ACCENT2,"#9c27b0","#ff5722","#795548","#607d8b",ACCENT]
-            ))
+        # ═════ ONGLET 2 : GRAPHIQUES ═════
+        header_charts = QHBoxLayout()
+        cl_lbl = QLabel("📊 Statistiques Détaillées")
+        cl_lbl.setStyleSheet("font-size:16px; font-weight:bold;")
+        header_charts.addWidget(cl_lbl)
+        header_charts.addStretch()
+        
+        # Le sélecteur de Deck
+        self.chart_deck_cb = QComboBox()
+        self.chart_deck_cb.setMinimumWidth(250)
+        self.chart_deck_cb.addItem("🌍 Total du Profil", None) # Option globale
+        for did, dname in stats.get("decks_info", []):
+            self.chart_deck_cb.addItem(f"📁 {dname}", did)
+            
+        # Restaurer la sélection si elle existait avant le refresh
+        if hasattr(self, '_last_chart_deck_id'):
+            idx = self.chart_deck_cb.findData(self._last_chart_deck_id)
+            if idx >= 0: self.chart_deck_cb.setCurrentIndex(idx)
+            
+        self.chart_deck_cb.currentIndexChanged.connect(self._render_charts)
+        header_charts.addWidget(self.chart_deck_cb)
+        
+        hw = QWidget(); hw.setLayout(header_charts)
+        self.lay_charts.addWidget(hw)
+        
+        # Conteneur qui sera mis à jour par la fonction _render_charts
+        self.charts_container = QWidget()
+        self.charts_layout = QVBoxLayout(self.charts_container)
+        self.charts_layout.setContentsMargins(0,10,0,0)
+        self.lay_charts.addWidget(self.charts_container)
         self.lay_charts.addStretch()
+        
+        # Lancement de l'affichage initial
+        self._render_charts()
 
-        # ═══ HISTORIQUE ═══
+        # ═════ ONGLET 3 : HISTORIQUE ═════
+        # --- (Colle ici ton code actuel pour l'historique de l'onglet 3) ---
+        # (le header_row avec le bouton reset, la boucle for r,s in enumerate(sess): ...)
         header_row = QHBoxLayout()
         sl = QLabel("Sessions récentes (Double-cliquez pour voir le détail)")
         sl.setStyleSheet("font-size:15px; font-weight:bold;")
-        header_row.addWidget(sl); header_row.addStretch()
-        btn_reset = QPushButton("🗑️  Tout effacer")
+        header_row.addWidget(sl)
+        header_row.addStretch()
+
+        btn_reset = QPushButton("🗑️ Tout effacer")
         btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_reset.setStyleSheet(f"background:{ACCENT}; color:{TEXT}; font-weight:bold; border:1px solid {ACCENT}; border-radius:6px; padding:6px 12px;")
+        btn_reset.setStyleSheet(f"background:{RED}33; color:{RED}; font-weight:bold; border:1px solid {RED}; border-radius:6px; padding:6px 12px;")
         btn_reset.clicked.connect(self._clear_all_history)
         header_row.addWidget(btn_reset)
-        hw = QWidget(); hw.setLayout(header_row); self.lay_history.addWidget(hw)
+        hw_hist = QWidget(); hw_hist.setLayout(header_row)
+        self.lay_history.addWidget(hw_hist)
 
         if sess:
             tbl = QTableWidget(len(sess), 6)
-            tbl.setHorizontalHeaderLabels(["Date","Status","Filtre","Questions","Score","Action"])
+            tbl.setHorizontalHeaderLabels(["Date","Mode","Filtre","Questions","Score", "Action"])
             tbl.verticalHeader().setVisible(False)
             tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             tbl.setAlternatingRowColors(True)
+            
             hh = tbl.horizontalHeader()
             hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
             hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -3079,42 +3127,39 @@ class StatsWidget(QWidget):
             hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
             hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
 
-            for r, s in enumerate(sess):
+            for r,s in enumerate(sess):
                 tbl.setRowHeight(r, 44)
-                date_s  = s.get("date_debut","")[:16]
-                total_q = s.get("total_questions",0)
-                total_c = s.get("total_correct",0)
-                pct_s   = f"{round(total_c/total_q*100)}%" if total_q else "—"
-                status  = s.get("status", "finished")
+                date_s = s.get("date_debut","")[:16]
+                total_q= s.get("total_questions",0); total_c=s.get("total_correct",0)
+                pct_s  = f"{round(total_c/total_q*100)}%" if total_q else "—"
+                status = s.get("status", "finished")
                 status_lbl = "⏸️ En pause" if status == "paused" else "✅ Terminé"
+                
+                for c,v in enumerate([date_s, status_lbl, s.get("filtre",""), str(total_q), f"{total_c}/{total_q} ({pct_s})"]):
+                    tbl.setItem(r,c,QTableWidgetItem(v))
 
-                for c, v in enumerate([date_s, status_lbl, s.get("filtre",""), str(total_q), f"{total_c}/{total_q} ({pct_s})"]):
-                    tbl.setItem(r, c, QTableWidgetItem(v))
-
-                # Actions
-                aw = QWidget(); al = QHBoxLayout(aw)
-                al.setContentsMargins(4,2,4,2); al.setSpacing(6)
+                aw = QWidget(); al = QHBoxLayout(aw); al.setContentsMargins(4,2,4,2); al.setSpacing(6)
                 sid = s.get("id")
-
+                
                 if status == "paused":
                     btn_resume = QPushButton("▶️ Reprendre")
                     btn_resume.setCursor(Qt.CursorShape.PointingHandCursor)
                     btn_resume.setStyleSheet(f"background:{GREEN}33; color:{GREEN}; font-size:12px; font-weight:bold; border-radius:6px; padding:6px;")
-                    btn_resume.clicked.connect(lambda *a, ss=s: self._resume_session(ss))
+                    btn_resume.clicked.connect(lambda *args, sess=s: self._resume_session(sess))
                     al.addWidget(btn_resume)
                 else:
                     btn_retry = QPushButton("🔄 Réessayer")
                     btn_retry.setCursor(Qt.CursorShape.PointingHandCursor)
                     btn_retry.setStyleSheet(f"background:{ACCENT2}33; color:{ACCENT2}; font-size:12px; font-weight:bold; border-radius:6px; padding:6px;")
-                    btn_retry.clicked.connect(lambda *a, ss=s: self._retry_session(ss))
+                    btn_retry.clicked.connect(lambda *args, sess=s: self._retry_session(sess))
                     al.addWidget(btn_retry)
-
+                
                 del_btn = QPushButton("✕")
                 del_btn.setFixedSize(30, 30)
                 del_btn.setToolTip("Supprimer cette session")
                 del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 del_btn.setStyleSheet(f"background:#3a0d0d; color:{RED}; font-size:14px; font-weight:bold; border-radius:6px; padding:0;")
-                del_btn.clicked.connect(lambda *a, s_id=sid: self._delete_session(s_id))
+                del_btn.clicked.connect(lambda *args, s_id=sid: self._delete_session(s_id))
                 al.addWidget(del_btn)
                 tbl.setCellWidget(r, 5, aw)
 
@@ -3122,6 +3167,7 @@ class StatsWidget(QWidget):
                 if col == 5: return
                 sid = sess[row].get("id")
                 if sid:
+                    from PyQt6.QtWidgets import QDialog
                     dlg = SessionDetailDialog(sid, self)
                     dlg.exec()
                     QTimer.singleShot(50, self.refresh)
@@ -3162,6 +3208,49 @@ class StatsWidget(QWidget):
         except Exception:
             GakuDialog.warn(self, "Erreur", "Configuration introuvable.\n(Ancienne session V1 ?)"); return
         self.request_quiz_action.emit(cfg, {})
+
+    def _render_charts(self, *args):
+        """Met à jour les graphiques de l'onglet 2 quand on change de deck dans la combobox"""
+        # On vide le conteneur des graphiques
+        while self.charts_layout.count():
+            item = self.charts_layout.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+            
+        deck_id = self.chart_deck_cb.currentData()
+        self._last_chart_deck_id = deck_id # Mémorise le choix
+        
+        # Récupération des données (Globales ou Deck spécifique)
+        if deck_id is None:
+            by_lvl = self._cached_global_stats["by_level"]
+            by_fam = self._cached_global_stats["by_famille"]
+        else:
+            d_stats = db.get_deck_charts(deck_id)
+            by_lvl = d_stats["by_level"]
+            by_fam = d_stats["by_famille"]
+            
+        # Graphique 1 : Distribution SRS
+        ll = QLabel(f"Distribution par niveau SRS {'(Tous les Decks)' if deck_id is None else ''}")
+        ll.setStyleSheet("font-size:15px; font-weight:bold;")
+        self.charts_layout.addWidget(ll)
+        lvl_d = {l:0 for l in range(6)}
+        for l,c in by_lvl: lvl_d[l] = c
+        self.charts_layout.addWidget(BarChart(
+            [(db.LEVEL_NAMES[l], lvl_d[l]) for l in range(6)], LEVEL_COLORS
+        ))
+        
+        # Graphique 2 : Top Familles
+        if by_fam:
+            fl = QLabel(f"Top familles {'(Tous les Decks)' if deck_id is None else ''}")
+            fl.setStyleSheet("font-size:15px; font-weight:bold; margin-top: 20px;")
+            self.charts_layout.addWidget(fl)
+            self.charts_layout.addWidget(BarChart(
+                [(f,c) for f,c in by_fam],
+                [ACCENT,ORANGE,GOLD,GREEN,ACCENT2,"#9c27b0","#ff5722","#795548","#607d8b",ACCENT]
+            ))
+        else:
+            empty = QLabel("Pas assez de données pour les familles.")
+            empty.setStyleSheet(f"color:{TEXT_DIM}; font-style:italic;")
+            self.charts_layout.addWidget(empty)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

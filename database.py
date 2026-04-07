@@ -2,7 +2,7 @@
 database.py — Gaku V3 — Profiles, Decks, Cards, SRS, Sessions
 Migration transparente depuis V2 (ajout de colonnes si nécessaire).
 """
-import sqlite3, csv, json, random
+import sys, sqlite3, csv, json, random
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -301,25 +301,67 @@ def _log_activity(correct, total):
             c.execute("UPDATE activity_log SET session_count=session_count+1,correct_count=correct_count+?,total_count=total_count+? WHERE date=?",(correct,total,today))
         else: c.execute("INSERT INTO activity_log(date,profile_id,session_count,correct_count,total_count) VALUES(?,?,1,?,?)",(today,pid,correct,total))
 
-def get_activity_log(days=56):
-    since=(datetime.now()-timedelta(days=days)).strftime("%Y-%m-%d")
-    with get_connection() as c: return {r["date"]:r["total_count"] for r in c.execute("SELECT date,total_count FROM activity_log WHERE date>=? ORDER BY date",(since,)).fetchall()}
-
-def get_stats(deck_id=None):
-    did=deck_id or _active_deck_id
+def get_activity_log(days: int = 56) -> dict[str, int]:
+    since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    pid = getattr(sys.modules[__name__], "_active_profile_id", None) # Récupération propre
     with get_connection() as conn:
-        dc="AND deck_id=?" if did else ""; dp=[did] if did else []
-        total=conn.execute(f"SELECT COUNT(*) FROM words WHERE 1=1 {dc}",dp).fetchone()[0]
-        by_level=conn.execute(f"SELECT niveau_maitrise,COUNT(*) c FROM words WHERE 1=1 {dc} GROUP BY niveau_maitrise ORDER BY niveau_maitrise",dp).fetchall()
-        by_famille=conn.execute(f"SELECT famille,COUNT(*) c FROM words WHERE 1=1 {dc} GROUP BY famille ORDER BY c DESC LIMIT 10",dp).fetchall()
-        due_today=conn.execute(f"SELECT COUNT(*) FROM words WHERE date_prochaine_revision<=datetime('now') {dc}",dp).fetchone()[0]
-        focus_cnt=conn.execute(f"SELECT COUNT(*) FROM words WHERE focus=1 {dc}",dp).fetchone()[0]
-        pid=_active_profile_id
-        sessions=conn.execute("SELECT * FROM sessions WHERE (profile_id=? OR profile_id IS NULL) AND status IN ('finished','paused') ORDER BY date_debut DESC LIMIT 100",(pid,)).fetchall() if pid else conn.execute("SELECT * FROM sessions WHERE status IN ('finished','paused') ORDER BY date_debut DESC LIMIT 100").fetchall()
-    return {"total":total,"due_today":due_today,"focus_count":focus_cnt,
-        "by_level":[(r["niveau_maitrise"],r["c"]) for r in by_level],
-        "by_famille":[(r["famille"],r["c"]) for r in by_famille],
-        "sessions":[dict(r) for r in sessions]}
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(activity_log)").fetchall()]
+        if "profile_id" in cols and pid:
+            rows = conn.execute("SELECT date, total_count FROM activity_log WHERE date >= ? AND profile_id = ? ORDER BY date", (since, pid)).fetchall()
+        else:
+            rows = conn.execute("SELECT date, total_count FROM activity_log WHERE date >= ? ORDER BY date", (since,)).fetchall()
+        return {r["date"]: r["total_count"] for r in rows}
+    
+def get_stats(deck_id=None) -> dict:
+    import sys
+    pid = getattr(sys.modules[__name__], "_active_profile_id", None)
+    with get_connection() as conn:
+        if deck_id:
+            dc = "AND deck_id=?"
+            dp = [deck_id]
+        elif pid:
+            dc = "AND deck_id IN (SELECT id FROM decks WHERE profile_id=?)"
+            dp = [pid]
+        else:
+            dc = ""
+            dp = []
+
+        total = conn.execute(f"SELECT COUNT(*) FROM words WHERE 1=1 {dc}", dp).fetchone()[0]
+        due_today = conn.execute(f"SELECT COUNT(*) FROM words WHERE date_prochaine_revision <= datetime('now') {dc}", dp).fetchone()[0]
+        focus_cnt = conn.execute(f"SELECT COUNT(*) FROM words WHERE focus=1 {dc}", dp).fetchone()[0]
+        
+        by_level = conn.execute(f"SELECT niveau_maitrise, COUNT(*) c FROM words WHERE 1=1 {dc} GROUP BY niveau_maitrise ORDER BY niveau_maitrise", dp).fetchall()
+        by_famille = conn.execute(f"SELECT famille, COUNT(*) c FROM words WHERE 1=1 {dc} GROUP BY famille ORDER BY c DESC LIMIT 10", dp).fetchall()
+        
+        by_deck = []
+        decks_info = []
+        if pid:
+            by_deck = conn.execute("SELECT d.name, COUNT(w.id) c FROM decks d LEFT JOIN words w ON w.deck_id = d.id WHERE d.profile_id=? GROUP BY d.id ORDER BY c DESC", (pid,)).fetchall()
+            decks_info = conn.execute("SELECT id, name FROM decks WHERE profile_id=? ORDER BY name", (pid,)).fetchall()
+
+        if pid:
+            sessions = conn.execute("SELECT * FROM sessions WHERE (profile_id=? OR profile_id IS NULL) AND status IN ('finished','paused') ORDER BY date_debut DESC LIMIT 100", (pid,)).fetchall()
+        else:
+            sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('finished','paused') ORDER BY date_debut DESC LIMIT 100").fetchall()
+        
+    return {
+        "total": total, "due_today": due_today, "focus_count": focus_cnt,
+        "by_level": [(r["niveau_maitrise"], r["c"]) for r in by_level],
+        "by_famille": [(r["famille"], r["c"]) for r in by_famille],
+        "by_deck": [(r["name"], r["c"]) for r in by_deck],
+        "decks_info": [(r["id"], r["name"]) for r in decks_info],
+        "sessions": [dict(r) for r in sessions],
+    }
+
+def get_deck_charts(deck_id: int) -> dict:
+    """Récupère uniquement les données graphiques (SRS et Familles) d'un deck spécifique."""
+    with get_connection() as conn:
+        by_level = conn.execute("SELECT niveau_maitrise, COUNT(*) c FROM words WHERE deck_id=? GROUP BY niveau_maitrise ORDER BY niveau_maitrise", (deck_id,)).fetchall()
+        by_famille = conn.execute("SELECT famille, COUNT(*) c FROM words WHERE deck_id=? GROUP BY famille ORDER BY c DESC LIMIT 10", (deck_id,)).fetchall()
+    return {
+        "by_level": [(r["niveau_maitrise"], r["c"]) for r in by_level],
+        "by_famille": [(r["famille"], r["c"]) for r in by_famille]
+    }
 
 # ═══ Import CSV/Excel ══════════════════════════════════════
 _COL_ALIASES = {
