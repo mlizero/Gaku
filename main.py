@@ -234,10 +234,15 @@ def accent_btn(text: str, color: str = ACCENT) -> QPushButton:
     b.setStyleSheet(f"""
         QPushButton {{
             background:{color}; color:#fff; font-size:15px; font-weight:bold;
-            padding:11px 32px; border-radius:9px; border:none;
+            /* On réduit un peu le padding pour compenser la taille de la bordure */
+            padding:9px 30px; border-radius:9px; border: 2px solid {color};
         }}
-        QPushButton:hover {{ background:{color}cc; }}
-        QPushButton:disabled {{ background:#252540; color:{TEXT_DIM}; }}
+        QPushButton:hover {{
+            background: transparent; color:{color};
+        }}
+        QPushButton:disabled {{
+            background:#252540; color:{TEXT_DIM}; border: 2px solid #252540;
+        }}
     """)
     return b
 
@@ -3301,8 +3306,7 @@ class ImportWidget(QWidget):
         deck_row.addWidget(QLabel("Deck cible :"))
         self.target_cb = QComboBox(); self.target_cb.setMinimumWidth(220)
         deck_row.addWidget(self.target_cb); deck_row.addStretch()
-        btn_new_deck = QPushButton("＋  Nouveau deck")
-        btn_new_deck.setStyleSheet(f"padding:8px 14px; border-radius:7px;")
+        btn_new_deck = accent_btn("＋  Nouveau deck")
         btn_new_deck.clicked.connect(self._new_target_deck)
         deck_row.addWidget(btn_new_deck)
         il.addLayout(deck_row)
@@ -3345,6 +3349,9 @@ class ImportWidget(QWidget):
 
     def _install_lib(self, key):
         did, n = db.install_library_deck(key)
+        if did == -1:
+            QMessageBox.information(self, "Déjà installé", f"Le deck '{key}' est déjà présent dans vos decks !")
+            return
         if did:
             GakuDialog.info(self, "Deck installé", f"📦 «{key}» installé avec {n} cartes.")
             self.imported.emit()
@@ -3354,7 +3361,14 @@ class ImportWidget(QWidget):
     def _new_target_deck(self):
         d = InputDialog("Nouveau Deck", "Nom du deck :", parent=self)
         if d.exec() == QDialog.DialogCode.Accepted:
-            db.create_deck(d.value()); self.refresh_decks()
+            deck_name = d.value().strip()
+            if deck_name:
+                db.create_deck(deck_name)
+                self.refresh_decks()
+                for i in range(self.target_cb.count()):
+                    if deck_name in self.target_cb.itemText(i):
+                        self.target_cb.setCurrentIndex(i)
+                        break
 
     def _browse(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -3367,24 +3381,29 @@ class ImportWidget(QWidget):
             self.result_lbl.setText("")
 
     def _import(self):
-        path = self.path_lbl.text()
-        did  = self.target_cb.currentData()
-        if not path: return
-        if not did:
-            GakuDialog.warn(self, "Deck manquant", "Sélectionnez ou créez un deck cible d'abord."); return
-        self.btn_import.setEnabled(False); self.btn_import.setText("Importation…")
-        if path.lower().endswith((".xlsx",".xls")):
-            added, skipped, errors = db.import_from_excel(path, did)
-        else:
-            added, skipped, errors = db.import_from_csv(path, did)
-        self.btn_import.setEnabled(True); self.btn_import.setText("⬆  Importer")
-        if errors:
-            self.result_lbl.setText("❌ " + "\n".join(errors))
-            self.result_lbl.setStyleSheet(f"color:{RED}; font-size:13px;")
-        else:
-            self.result_lbl.setText(f"✅  {added} ajouté(s)  •  {skipped} ignoré(s)")
-            self.result_lbl.setStyleSheet(f"color:{GREEN}; font-size:13px;")
-            if added > 0: self.imported.emit()
+        self.sender().setEnabled(False)
+        QApplication.processEvents()
+        try:
+            path = self.path_lbl.text()
+            did  = self.target_cb.currentData()
+            if not path: return
+            if not did:
+                GakuDialog.warn(self, "Deck manquant", "Sélectionnez ou créez un deck cible d'abord."); return
+            self.btn_import.setEnabled(False); self.btn_import.setText("Importation…")
+            if path.lower().endswith((".xlsx",".xls")):
+                added, skipped, errors = db.import_from_excel(path, did)
+            else:
+                added, skipped, errors = db.import_from_csv(path, did)
+            self.btn_import.setEnabled(True); self.btn_import.setText("⬆  Importer")
+            if errors:
+                self.result_lbl.setText("❌ " + "\n".join(errors))
+                self.result_lbl.setStyleSheet(f"color:{RED}; font-size:13px;")
+            else:
+                self.result_lbl.setText(f"✅  {added} ajouté(s)  •  {skipped} ignoré(s)")
+                self.result_lbl.setStyleSheet(f"color:{GREEN}; font-size:13px;")
+                if added > 0: self.imported.emit()
+        finally:
+            self.sender().setEnabled(True)
 
     def _import_json(self):
         path, _ = QFileDialog.getOpenFileName(

@@ -396,6 +396,10 @@ def import_from_csv(filepath, deck_id=None):
                 for row in reader:
                     kana=row.get(col["kana"],"").strip(); trad=row.get(col.get("traduction",""),"").strip()
                     if not kana or not trad: skipped+=1; continue
+                    existing = conn.execute("SELECT id FROM words WHERE deck_id=? AND kana=? AND traduction=?", (did, kana, trad)).fetchone()
+                    if existing:
+                        skipped += 1
+                        continue
                     conn.execute("INSERT INTO words(deck_id,kana,kanji,romaji,traduction,famille,sens_exemple) VALUES(?,?,?,?,?,?,?)",
                         (did,kana,row.get(col.get("kanji",""),"").strip(),row.get(col.get("romaji",""),"").strip(),trad,row.get(col.get("famille",""),"Autre").strip() or "Autre",row.get(col.get("sens_exemple",""),"").strip()))
                     added+=1
@@ -418,6 +422,10 @@ def import_from_excel(filepath, deck_id=None):
                     i=col_idx.get(f); return str(row[i]).strip() if i is not None and row[i] is not None else ""
                 kana=cell("kana"); trad=cell("traduction")
                 if not kana or not trad: skipped+=1; continue
+                existing = conn.execute("SELECT id FROM words WHERE deck_id=? AND kana=? AND traduction=?", (did, kana, trad)).fetchone()
+                if existing:
+                    skipped += 1
+                    continue
                 conn.execute("INSERT INTO words(deck_id,kana,kanji,romaji,traduction,famille,sens_exemple) VALUES(?,?,?,?,?,?,?)",
                     (did,kana,cell("kanji"),cell("romaji"),trad,cell("famille") or "Autre",cell("sens_exemple")))
                 added+=1
@@ -475,13 +483,22 @@ LIBRARY_DECKS = {
     ],
 }
 def install_library_deck(deck_key, profile_id=None):
-    pid=profile_id or _active_profile_id
-    if deck_key not in LIBRARY_DECKS: return None,0
-    did=create_deck(deck_key, "Deck pré-installé Gaku", pid, is_library=1); added=0
+    pid = profile_id or _active_profile_id
+    if deck_key not in LIBRARY_DECKS: return None, 0
+    
     with get_connection() as c:
-        for kana,kanji,romaji,trad,fam,sens in LIBRARY_DECKS[deck_key]:
-            c.execute("INSERT INTO words(deck_id,kana,kanji,romaji,traduction,famille,sens_exemple) VALUES(?,?,?,?,?,?,?)",(did,kana,kanji,romaji,trad,fam,sens)); added+=1
-    return did,added
+        existing = c.execute("SELECT id FROM decks WHERE profile_id=? AND name=?", (pid, deck_key)).fetchone()
+        if existing:
+            return -1, 0 
+            
+    did = create_deck(deck_key, "Deck pré-installé Gaku", pid, is_library=1)
+    added = 0
+    with get_connection() as c:
+        for kana, kanji, romaji, trad, fam, sens in LIBRARY_DECKS[deck_key]:
+            c.execute("INSERT INTO words(deck_id,kana,kanji,romaji,traduction,famille,sens_exemple) VALUES(?,?,?,?,?,?,?)",
+                      (did, kana, kanji, romaji, trad, fam, sens))
+            added += 1
+    return did, added
 
 def migrate_orphan_words(profile_id):
     with get_connection() as c:
