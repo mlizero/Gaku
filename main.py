@@ -369,8 +369,7 @@ _NAV_ITEMS = [
     ("🔤", "KANA"),
     ("🈯", "KANJI"),
     ("📦", "DECKS"),
-    ("🔢", "NUMÉROS"),
-    ("📖", "GRAM."),
+    ("📚", "COURS"),
     ("📊", "STATS"),
     ("📥", "IMPORT"),
     ("⚙️", "RÉGLAGES"),
@@ -2670,6 +2669,25 @@ class DecksWidget(QWidget):
             n = db.export_deck_to_json(self._current_deck_id, path)
         GakuDialog.info(self, "Export réussi", f"{n} cartes exportées vers :\n{Path(path).name}")
 
+class CourseWidget(QWidget):
+    """Onglet central regroupant tous les cours (Nombres, Grammaire...)."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        
+        self.tabs = QTabWidget()
+        self.num_w = NumbersWidget()
+        self.gram_w = GrammarWidget()
+        
+        self.tabs.addTab(self.num_w, "🔢  Les Nombres")
+        self.tabs.addTab(self.gram_w, "📖  Grammaire & Conjugaison")
+        
+        lay.addWidget(self.tabs)
+
+    def refresh(self):
+        if hasattr(self.gram_w, 'refresh'):
+            self.gram_w.refresh()
 
 # ══════════════════════════════════════════════════════════════════════════════
 # MODULE NUMÉROS (V3 — nouveau)
@@ -2688,47 +2706,157 @@ class NumbersWidget(QWidget):
         root.setContentsMargins(20,16,20,16); root.setSpacing(14)
         t = QLabel("🔢  Les Nombres Japonais"); t.setObjectName("title")
         root.addWidget(t); root.addWidget(h_sep())
+        
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
-        content = QLabel(nd.COURSE_TEXT); content.setWordWrap(True)
-        content.setStyleSheet("font-size:14px; padding:12px;")
-        content.setTextFormat(Qt.TextFormat.MarkdownText)
-        scroll.setWidget(content); root.addWidget(scroll)
+        
+        center_w = QWidget(); center_lay = QHBoxLayout(center_w)
+        
+        from PyQt6.QtWidgets import QTextBrowser
+        content = QTextBrowser()
+        content.setOpenExternalLinks(True)
+        content.setStyleSheet(f"background:transparent; border:none; font-family:'Segoe UI',Arial; font-size:16px; color:{TEXT};")
+        
+        # --- CODE HTML POUR UN AFFICHAGE PARFAIT EN 2 COLONNES ---
+        html = f"""
+        <table width="100%" cellspacing="0" cellpadding="10" border="0">
+        <tr>
+        <td width="45%" valign="top">
+            <h2 style="color:{ACCENT2};">Chiffres de base (0-10)</h2>
+            <table width="100%" border="1" cellspacing="0" cellpadding="8" style="border-collapse:collapse; border-color:#252540; background-color:{BG2};">
+                <tr bgcolor="{BG3}"><th>Chiffre</th><th>Kana</th><th>Romaji</th></tr>
+                <tr><td>0</td><td>ゼロ / れい</td><td>zero / rei</td></tr>
+                <tr><td>1</td><td>いち</td><td>ichi</td></tr>
+                <tr><td>2</td><td>に</td><td>ni</td></tr>
+                <tr><td>3</td><td>さん</td><td>san</td></tr>
+                <tr><td>4</td><td>し / よん</td><td>shi / yon</td></tr>
+                <tr><td>5</td><td>ご</td><td>go</td></tr>
+                <tr><td>6</td><td>ろく</td><td>roku</td></tr>
+                <tr><td>7</td><td>しち / なな</td><td>shichi / nana</td></tr>
+                <tr><td>8</td><td>はち</td><td>hachi</td></tr>
+                <tr><td>9</td><td>きゅう / く</td><td>kyuu / ku</td></tr>
+                <tr><td>10</td><td>じゅう</td><td>juu</td></tr>
+            </table>
+        </td>
+        <td width="55%" valign="top">
+            <h2 style="color:{ACCENT2};">Construction des nombres</h2>
+            <ul style="line-height:1.6;">
+                <li><b>11-19 :</b> じゅう + chiffre → じゅういち (11), じゅうに (12)...</li>
+                <li><b>20-90 :</b> chiffre + じゅう → にじゅう (20), さんじゅう (30)...</li>
+                <li><b>100 :</b> ひゃく (hyaku)</li>
+                <li><b>1 000 :</b> せん (sen)</li>
+                <li><b>10 000 :</b> まん (man)</li>
+            </ul>
+            <br>
+            <h2 style="color:{GOLD};">⚠️ Exceptions de prononciation</h2>
+            <ul style="line-height:1.6;">
+                <li><b>300</b> = さんびゃく (sanbyaku) et non さんひゃく</li>
+                <li><b>600</b> = ろっぴゃく (roppyaku)</li>
+                <li><b>800</b> = はっぴゃく (happyaku)</li>
+                <li><b>3000</b> = さんぜん (sanzen) et non さんせん</li>
+                <li><b>8000</b> = はっせん (hassen)</li>
+            </ul>
+        </td>
+        </tr>
+        </table>
+        """
+        content.setHtml(html)
+        content.setMaximumWidth(1100) 
+        
+        center_lay.addStretch()
+        center_lay.addWidget(content, 8)
+        center_lay.addStretch()
+        
+        scroll.setWidget(center_w); root.addWidget(scroll)
+        
         btn = accent_btn("🎯  Lancer le Quiz Nombres", ACCENT2)
         btn.setFixedHeight(48)
         btn.clicked.connect(lambda: self.stack.setCurrentIndex(1))
         root.addWidget(btn, alignment=Qt.AlignmentFlag.AlignCenter)
         self.stack.addWidget(w)
 
+
     def _build_quiz(self):
         w = QWidget(); root = QVBoxLayout(w)
         root.setSpacing(12); root.setContentsMargins(20,14,20,14)
+        
+        # --- TOP BAR ---
         top = QHBoxLayout()
         back = QPushButton("←  Retour au cours")
-        back.setStyleSheet("font-size:14px; font-weight:bold; padding:8px 16px; border-radius:8px;")
-        back.clicked.connect(lambda: self.stack.setCurrentIndex(0)); top.addWidget(back)
-        self.n_progress = QProgressBar(); self.n_progress.setFixedHeight(18); top.addWidget(self.n_progress)
+        back.setCursor(Qt.CursorShape.PointingHandCursor)
+        back.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {TEXT_DIM}; border: 2px solid #2a2a4a; border-radius: 8px; font-weight: bold; padding: 8px 16px; font-size: 14px; }}
+            QPushButton:hover {{ background: #2a2a4a; color: {TEXT}; border-color: {TEXT_DIM}; }}
+        """)
+        back.clicked.connect(self._back_to_course)
+        top.addWidget(back)
+        
+        self.n_progress = QProgressBar(); self.n_progress.setFixedHeight(18)
+        self.n_progress.setVisible(False) # Caché avant le démarrage
+        top.addWidget(self.n_progress)
+        
         self.n_score = QLabel("✓ 0  ✗ 0")
         self.n_score.setStyleSheet("font-size:15px; font-weight:bold;"); self.n_score.setFixedWidth(120)
         self.n_score.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
-        top.addWidget(self.n_score); root.addLayout(top)
+        self.n_score.setVisible(False) # Caché avant le démarrage
+        top.addWidget(self.n_score)
+        root.addLayout(top)
 
-        cfg_row = QHBoxLayout(); cfg_row.setSpacing(12)
-        cfg_row.addWidget(QLabel("Direction :"))
+        # --- ECRAN DE CONFIGURATION (Centré) ---
+        self.n_setup_w = QWidget()
+        setup_lay = QVBoxLayout(self.n_setup_w)
+        setup_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        setup_card = card_frame()
+        setup_card.setMinimumWidth(400)
+        sc_lay = QFormLayout(setup_card)
+        sc_lay.setContentsMargins(30,30,30,30)
+        sc_lay.setSpacing(15)
+
+        sc_title = QLabel("Paramètres du Quiz")
+        sc_title.setStyleSheet(f"font-size:20px; font-weight:bold; color:{ACCENT2};")
+        sc_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        setup_lay.addWidget(sc_title)
+        setup_lay.addSpacing(15)
+
         self.n_dir = QComboBox(); self.n_dir.addItems(["Nombre → Japonais","Japonais → Nombre"])
-        cfg_row.addWidget(self.n_dir)
-        cfg_row.addWidget(QLabel("Plage :"))
         self.n_range = QComboBox(); self.n_range.addItems(["1-10","1-100","1-1000","1-9999"])
-        cfg_row.addWidget(self.n_range)
+        self.n_input_mode = QComboBox(); self.n_input_mode.addItems(["✅ QCM", "✏️ Écriture (Chiffres)"])
+
+        # Connexion pour griser la direction
+        self.n_input_mode.currentIndexChanged.connect(self._on_num_mode_change)
+
+        sc_lay.addRow(QLabel("Direction :"), self.n_dir)
+        sc_lay.addRow(QLabel("Plage :"), self.n_range)
+        sc_lay.addRow(QLabel("Mode :"), self.n_input_mode)
+
+        setup_lay.addWidget(setup_card, alignment=Qt.AlignmentFlag.AlignCenter)
+        setup_lay.addSpacing(25)
+
         n_start = accent_btn("▶  Démarrer", ACCENT2)
-        n_start.clicked.connect(self._start_num_quiz); cfg_row.addWidget(n_start)
-        root.addLayout(cfg_row)
+        n_start.setMinimumWidth(200)
+        n_start.setFixedHeight(50)
+        n_start.clicked.connect(self._start_num_quiz)
+        setup_lay.addWidget(n_start, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        root.addWidget(self.n_setup_w)
+
+        # --- ECRAN DU QUIZ (Caché au départ) ---
+        self.n_quiz_w = QWidget()
+        quiz_lay = QVBoxLayout(self.n_quiz_w)
+        quiz_lay.setContentsMargins(0,0,0,0)
 
         self.n_card = card_frame(); self.n_card.setMinimumHeight(180)
         ncl = QVBoxLayout(self.n_card); ncl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
         self.n_q = QLabel(""); self.n_q.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.n_q.setStyleSheet("font-size:52px; font-weight:bold; color:#fff;"); self.n_q.setWordWrap(True)
-        ncl.addWidget(self.n_q); root.addWidget(self.n_card)
+        ncl.addWidget(self.n_q) 
+        self.n_q_romaji = QLabel("")
+        self.n_q_romaji.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.n_q_romaji.setStyleSheet(f"font-size:22px; color:{TEXT_DIM}; font-style:italic;")
+        ncl.addWidget(self.n_q_romaji)
+        quiz_lay.addWidget(self.n_card)
 
         self.n_ans_w = QWidget(); nag = QGridLayout(self.n_ans_w); nag.setSpacing(10)
         self.n_btns = []
@@ -2736,26 +2864,77 @@ class NumbersWidget(QWidget):
             b = QPushButton(); b.setMinimumHeight(58); b.setStyleSheet(BTN_ANS)
             b.clicked.connect(lambda _, idx=i: self._num_answer(idx))
             nag.addWidget(b, i//2, i%2); self.n_btns.append(b)
-        root.addWidget(self.n_ans_w)
+        quiz_lay.addWidget(self.n_ans_w)
+
+        self.n_write_w = QWidget()
+        nwl = QVBoxLayout(self.n_write_w); nwl.setSpacing(8)
+        self.n_write_input = QLineEdit()
+        self.n_write_input.setPlaceholderText("Écrivez le chiffre (ex: 15)...")
+        self.n_write_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.n_write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+        self.n_write_input.returnPressed.connect(self._num_write_answer)
+        nwl.addWidget(self.n_write_input)
+        self.n_btn_validate = accent_btn("✓ Valider", ACCENT2)
+        self.n_btn_validate.clicked.connect(self._num_write_answer)
+        nwl.addWidget(self.n_btn_validate, alignment=Qt.AlignmentFlag.AlignCenter)
+        quiz_lay.addWidget(self.n_write_w)
 
         self.n_fb = QLabel(""); self.n_fb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.n_fb.setStyleSheet("font-size:14px;"); self.n_fb.setFixedHeight(30)
-        root.addWidget(self.n_fb)
+        quiz_lay.addWidget(self.n_fb)
 
         self.n_next = QPushButton("Suivant  →")
         self.n_next.setStyleSheet(f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;")
         sp = self.n_next.sizePolicy(); sp.setRetainSizeWhenHidden(True); self.n_next.setSizePolicy(sp)
         self.n_next.setVisible(False)
         self.n_next.clicked.connect(self._next_num)
-        root.addWidget(self.n_next, alignment=Qt.AlignmentFlag.AlignCenter)
-        root.addStretch()
+        quiz_lay.addWidget(self.n_next, alignment=Qt.AlignmentFlag.AlignCenter)
+        quiz_lay.addStretch()
+
+        root.addWidget(self.n_quiz_w)
+        self.n_quiz_w.setVisible(False) # On cache le quiz au début
+
         self.stack.addWidget(w)
         self._n_queue = []; self._n_idx = 0; self._n_correct = 0; self._n_total = 0; self._n_cidx = -1
 
+    def _on_num_mode_change(self):
+        """Grise la sélection de direction si le mode 'Écriture' est activé."""
+        if hasattr(self, 'n_input_mode') and hasattr(self, 'n_dir'):
+            is_write_mode = (self.n_input_mode.currentIndex() == 1)
+            self.n_dir.setEnabled(not is_write_mode)
+
+    def _back_to_course(self):
+        """Réinitialise l'affichage pour montrer l'écran de configuration au prochain lancement."""
+        self.n_quiz_w.setVisible(False)
+        self.n_setup_w.setVisible(True)
+        self.n_progress.setVisible(False)
+        self.n_score.setVisible(False)
+        self.stack.setCurrentIndex(0)
+
     def _start_num_quiz(self):
+        self.n_setup_w.setVisible(False)
+        self.n_quiz_w.setVisible(True)
+        self.n_progress.setVisible(True)
+        self.n_score.setVisible(True)
+
         ranges = {"1-10":(1,10),"1-100":(1,100),"1-1000":(1,1000),"1-9999":(1,9999)}
         lo, hi = ranges[self.n_range.currentText()]
-        self._n_queue = [random.randint(lo, hi) for _ in range(20)]
+        q_count = 20
+        range_size = hi - lo + 1
+        max_freq = 1 if range_size >= q_count else (q_count // range_size) + 1
+
+        self._n_queue = []
+        attempts = 0
+        
+        while len(self._n_queue) < q_count and attempts < 1000:
+            attempts += 1
+            n = random.randint(lo, hi)
+            if len(self._n_queue) > 0 and self._n_queue[-1] == n:
+                continue
+            if self._n_queue.count(n) >= max_freq:
+                continue
+            self._n_queue.append(n)
+            attempts = 0 
         self._n_idx = 0; self._n_correct = 0; self._n_total = 0
         self.n_progress.setRange(0, 20); self.n_progress.setValue(0)
         self._show_num()
@@ -2763,33 +2942,78 @@ class NumbersWidget(QWidget):
     def _show_num(self):
         if self._n_idx >= len(self._n_queue):
             pct = round(self._n_correct / self._n_total * 100) if self._n_total else 0
-            GakuDialog.info(self, "Quiz Nombres terminé",
-                f"Score : {self._n_correct}/{self._n_total} ({pct}%)"); return
+            GakuDialog.info(self, "Quiz Nombres terminé", f"Score : {self._n_correct}/{self._n_total} ({pct}%)")
+            self._back_to_course()
+            return
+        
         n = self._n_queue[self._n_idx]
         kana, romaji = nd.number_to_japanese(n)
-        reverse = (self.n_dir.currentIndex() == 1)
+        
+        is_write = (self.n_input_mode.currentIndex() == 1)
+        reverse = True if is_write else (self.n_dir.currentIndex() == 1)
+        
         if reverse:
             self.n_q.setText(kana)
-            self.n_q.setStyleSheet("font-size:36px; font-weight:bold; color:#fff;")
+            self.n_q.setStyleSheet("font-size:42px; font-weight:bold; color:#fff;")
+            self.n_q_romaji.setText(romaji)
+            self.n_q_romaji.setVisible(True)
         else:
             self.n_q.setText(str(n))
             self.n_q.setStyleSheet("font-size:52px; font-weight:bold; color:#fff;")
-        correct_ans = str(n) if reverse else romaji
-        ranges = {"1-10":(1,10),"1-100":(1,100),"1-1000":(1,1000),"1-9999":(1,9999)}
-        lo, hi = ranges[self.n_range.currentText()]
-        wrongs = set()
-        while len(wrongs) < 3:
-            wn = random.randint(lo, hi)
-            if wn != n:
-                wk, wr = nd.number_to_japanese(wn)
-                wrongs.add(str(wn) if reverse else wr)
-        choices = [correct_ans] + list(wrongs)
-        random.shuffle(choices)
-        self._n_cidx = choices.index(correct_ans)
-        for btn, c in zip(self.n_btns, choices):
-            btn.setText(c); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+            self.n_q_romaji.setVisible(False)
+            
+        self.correct_num_str = str(n) # Mémorise la bonne réponse
+        self.n_ans_w.setVisible(not is_write)
+        self.n_write_w.setVisible(is_write)
+
+        if is_write:
+            self.n_write_input.clear()
+            self.n_write_input.setEnabled(True)
+            self.n_btn_validate.setEnabled(True)
+            self.n_write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+            QTimer.singleShot(100, self.n_write_input.setFocus)
+        else:
+            correct_ans = str(n) if reverse else romaji
+            ranges = {"1-10":(1,10),"1-100":(1,100),"1-1000":(1,1000),"1-9999":(1,9999)}
+            lo, hi = ranges[self.n_range.currentText()]
+            wrongs = set()
+            while len(wrongs) < 3:
+                wn = random.randint(lo, hi)
+                if wn != n:
+                    wk, wr = nd.number_to_japanese(wn)
+                    wrongs.add(str(wn) if reverse else wr)
+            choices = [correct_ans] + list(wrongs)
+            random.shuffle(choices)
+            self._n_cidx = choices.index(correct_ans)
+            for btn, c in zip(self.n_btns, choices):
+                btn.setText(c); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+                
         self.n_fb.setText(""); self.n_next.setVisible(False)
         self.n_progress.setValue(self._n_idx)
+
+    def _num_write_answer(self):
+        typed = self.n_write_input.text().strip()
+        if not typed: return
+        self.n_write_input.setEnabled(False); self.n_btn_validate.setEnabled(False)
+        
+        ok = (typed == self.correct_num_str)
+        self._n_total += 1
+        if ok: self._n_correct += 1
+
+        n = self._n_queue[self._n_idx]
+        kana, romaji = nd.number_to_japanese(n)
+
+        col = GREEN if ok else RED
+        self.n_write_input.setStyleSheet(f"font-size:24px; padding:14px; border:2px solid {col}; border-radius:10px;")
+        self.n_fb.setText(f"{'✅' if ok else '❌'}  {n} = {kana} ({romaji})")
+        self.n_fb.setStyleSheet(f"font-size:14px; color:{GREEN if ok else RED};")
+        self.n_score.setText(f"✓ {self._n_correct}  ✗ {self._n_total - self._n_correct}")
+        self.n_next.setVisible(True)
+        if auto_tts():
+            expected_idx = self._n_idx
+            delay = 1000 if ok else 1200
+            QTimer.singleShot(delay, lambda c=expected_idx: self._play_tts_safe(c))
+        if sfx_enabled(): play_sfx("correct" if ok else "wrong", sfx_vol())
 
     def _num_answer(self, idx):
         ok = (idx == self._n_cidx); self._n_total += 1
@@ -2803,10 +3027,32 @@ class NumbersWidget(QWidget):
         self.n_fb.setStyleSheet(f"font-size:13px; color:{GREEN if ok else RED};")
         self.n_score.setText(f"✓ {self._n_correct}  ✗ {self._n_total - self._n_correct}")
         self.n_next.setVisible(True)
+        if auto_tts():
+            expected_idx = self._n_idx
+            delay = 1000 if ok else 1200
+            QTimer.singleShot(delay, lambda c=expected_idx: self._play_tts_safe(c))
         if sfx_enabled(): play_sfx("correct" if ok else "wrong", sfx_vol())
 
     def _next_num(self):
         self._n_idx += 1; self._show_num()
+
+    def _play_tts(self):
+        """Joue le son TTS du chiffre actuel."""
+        if self._n_idx >= len(self._n_queue): return
+        n = self._n_queue[self._n_idx]
+        kana, _ = nd.number_to_japanese(n)
+        
+        # Sécurité pour ne pas lancer 2 audios en même temps
+        if not kana or (hasattr(self, '_tts_thread') and self._tts_thread and self._tts_thread.isRunning()): 
+            return
+            
+        self._tts_thread = TTSThread(kana, tts_vol())
+        self._tts_thread.start()
+
+    def _play_tts_safe(self, expected_idx):
+        """Joue le TTS uniquement si l'utilisateur n'a pas déjà cliqué sur Suivant."""
+        if self._n_idx == expected_idx:
+            self._play_tts()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2822,20 +3068,33 @@ class GrammarWidget(QWidget):
         self.stack.setCurrentIndex(0)
 
     def _build_list(self):
-        w = QWidget(); root = QVBoxLayout(w)
-        root.setContentsMargins(20,16,20,16); root.setSpacing(14)
-        t = QLabel("📖  Grammaire & Conjugaison"); t.setObjectName("title")
-        root.addWidget(t); root.addWidget(h_sep())
-        self._populate_list(root)
-        root.addStretch()
-        self.stack.addWidget(w)
+        # On crée le conteneur principal UNE SEULE FOIS (ça évite le bug de la page vide)
+        self.list_w = QWidget()
+        self.list_lay = QVBoxLayout(self.list_w)
+        self.list_lay.setContentsMargins(20,16,20,16)
+        self.list_lay.setSpacing(14)
+        self.stack.addWidget(self.list_w)
+        self._populate_list()
 
-    def _populate_list(self, layout):
+    def _populate_list(self):
+        # On vide juste l'intérieur de la page, sans détruire la page elle-même
+        while self.list_lay.count():
+            item = self.list_lay.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+
+        t = QLabel("📖  Grammaire & Conjugaison"); t.setObjectName("title")
+        self.list_lay.addWidget(t); self.list_lay.addWidget(h_sep())
+
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
+        container = QWidget(); container.setStyleSheet("background:transparent;")
+        lay = QVBoxLayout(container); lay.setSpacing(14)
+
         progress = db.get_grammar_progress()
         for cat, lessons in gd.get_lessons_by_category().items():
             cl = QLabel(f"── {cat} ──")
             cl.setStyleSheet(f"color:{ACCENT2}; font-size:15px; font-weight:bold;")
-            layout.addWidget(cl)
+            lay.addWidget(cl)
             for l in lessons:
                 card = card_frame()
                 card.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2852,25 +3111,45 @@ class GrammarWidget(QWidget):
                 btn.setStyleSheet(f"background:{ACCENT2}33; color:{ACCENT2}; font-weight:bold; border-radius:6px; padding:6px 16px; font-size:13px;")
                 btn.clicked.connect(lambda _, lid=l["id"]: self._open_lesson(lid))
                 ch.addWidget(btn)
-                layout.addWidget(card)
+                lay.addWidget(card)
+        lay.addStretch()
+        scroll.setWidget(container)
+        self.list_lay.addWidget(scroll)
 
     def _build_lesson(self):
         w = QWidget(); root = QVBoxLayout(w)
         root.setContentsMargins(20,16,20,16); root.setSpacing(14)
         top = QHBoxLayout()
         back = QPushButton("←  Retour")
-        back.setStyleSheet("font-size:14px; font-weight:bold; padding:8px 16px; border-radius:8px;")
-        back.clicked.connect(lambda: (self._refresh_list(), self.stack.setCurrentIndex(0)))
+        back.setCursor(Qt.CursorShape.PointingHandCursor)
+        back.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {TEXT_DIM}; border: 2px solid #2a2a4a; border-radius: 8px; font-weight: bold; padding: 8px 16px; font-size: 14px; }}
+            QPushButton:hover {{ background: #2a2a4a; color: {TEXT}; border-color: {TEXT_DIM}; }}
+        """)
+        back.clicked.connect(lambda: (self.refresh(), self.stack.setCurrentIndex(0)))
         top.addWidget(back)
         self.lesson_title = QLabel(""); self.lesson_title.setObjectName("title")
         top.addWidget(self.lesson_title); top.addStretch()
         root.addLayout(top); root.addWidget(h_sep())
+        
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
-        self.lesson_content = QLabel(""); self.lesson_content.setWordWrap(True)
-        self.lesson_content.setStyleSheet("font-size:14px; padding:12px;")
-        self.lesson_content.setTextFormat(Qt.TextFormat.MarkdownText)
-        scroll.setWidget(self.lesson_content); root.addWidget(scroll)
+        
+        center_w = QWidget(); center_lay = QHBoxLayout(center_w)
+        
+        from PyQt6.QtWidgets import QTextBrowser
+        self.lesson_content = QTextBrowser()
+        self.lesson_content.setOpenExternalLinks(True)
+        # On met juste une police de base plus grande et on laisse Markdown faire le reste !
+        self.lesson_content.setStyleSheet(f"background:transparent; border:none; font-family:'Segoe UI',Arial; font-size:16px; color:{TEXT};")
+        self.lesson_content.setMaximumWidth(1000)
+        
+        center_lay.addStretch()
+        center_lay.addWidget(self.lesson_content, 8)
+        center_lay.addStretch()
+        
+        scroll.setWidget(center_w); root.addWidget(scroll)
+        
         self.quiz_btn = accent_btn("🎯  Lancer le Quiz", ACCENT2)
         self.quiz_btn.setFixedHeight(48)
         self.quiz_btn.clicked.connect(self._start_quiz)
@@ -2882,7 +3161,11 @@ class GrammarWidget(QWidget):
         root.setSpacing(12); root.setContentsMargins(20,14,20,14)
         top = QHBoxLayout()
         back = QPushButton("←  Retour à la leçon")
-        back.setStyleSheet("font-size:14px; font-weight:bold; padding:8px 16px; border-radius:8px;")
+        back.setCursor(Qt.CursorShape.PointingHandCursor)
+        back.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {TEXT_DIM}; border: 2px solid #2a2a4a; border-radius: 8px; font-weight: bold; padding: 8px 16px; font-size: 14px; }}
+            QPushButton:hover {{ background: #2a2a4a; color: {TEXT}; border-color: {TEXT_DIM}; }}
+        """)
         back.clicked.connect(lambda: self.stack.setCurrentIndex(1))
         top.addWidget(back)
         self.g_progress = QProgressBar(); self.g_progress.setFixedHeight(18)
@@ -2896,7 +3179,12 @@ class GrammarWidget(QWidget):
         gcl = QVBoxLayout(self.g_card); gcl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.g_q = QLabel(""); self.g_q.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.g_q.setStyleSheet("font-size:22px; font-weight:bold; color:#fff;")
-        self.g_q.setWordWrap(True); gcl.addWidget(self.g_q)
+        self.g_q.setWordWrap(True); 
+        self.g_q_romaji = QLabel("")
+        self.g_q_romaji.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.g_q_romaji.setStyleSheet(f"font-size:16px; color:{TEXT_DIM}; font-style:italic;")
+        self.g_q_romaji.setWordWrap(True); gcl.addWidget(self.g_q_romaji)
+        gcl.addWidget(self.g_q)
         root.addWidget(self.g_card)
 
         self.g_ans_w = QWidget(); gag = QGridLayout(self.g_ans_w); gag.setSpacing(10)
@@ -2924,7 +3212,7 @@ class GrammarWidget(QWidget):
         if not l: return
         self._g_lesson = l
         self.lesson_title.setText(l["title"])
-        self.lesson_content.setText(l["content"])
+        self.lesson_content.setHtml(l["content"])
         self.quiz_btn.setVisible(bool(l.get("quiz")))
         self.stack.setCurrentIndex(1)
 
@@ -2945,6 +3233,11 @@ class GrammarWidget(QWidget):
             self.stack.setCurrentIndex(1); return
         q = self._g_quiz[self._g_idx]
         self.g_q.setText(q["q"])
+        if "romaji" in q:
+            self.g_q_romaji.setText(q["romaji"])
+            self.g_q_romaji.setVisible(True)
+        else:
+            self.g_q_romaji.setVisible(False)
         choices = list(q["choices"]); random.shuffle(choices)
         self._g_cidx = choices.index(q["a"])
         for btn, c in zip(self.g_btns, choices):
@@ -2980,9 +3273,11 @@ class GrammarWidget(QWidget):
         root.addStretch()
         self.stack.insertWidget(0, w)
         self.stack.removeWidget(old); old.deleteLater()
+        self.stack.setCurrentIndex(0)
 
     def refresh(self):
-        self._refresh_list()
+        self._populate_list()
+        self.stack.setCurrentIndex(0)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -3739,8 +4034,7 @@ class MainWindow(QMainWindow):
         self.kana_w     = KanaQuizWidget()
         self.kanji_w    = KanjiWidget()
         self.decks_w    = DecksWidget()
-        self.numbers_w  = NumbersWidget()
-        self.grammar_w  = GrammarWidget()
+        self.course_w   = CourseWidget() # <-- LE NOUVEAU WIDGET
         self.stats_w    = StatsWidget()
         self.stats_w.request_quiz_action.connect(self._handle_quiz_action)
         self.import_w   = ImportWidget()
@@ -3748,7 +4042,7 @@ class MainWindow(QMainWindow):
         self.settings_w.switch_profile_signal.connect(self._switch_profile)
 
         for w in [self.quiz_w, self.kana_w, self.kanji_w, self.decks_w,
-                  self.numbers_w, self.grammar_w,
+                  self.course_w,
                   self.stats_w, self.import_w, self.settings_w]:
             self.stack.addWidget(w)
 
@@ -3778,14 +4072,14 @@ class MainWindow(QMainWindow):
 
         self.stack.setCurrentIndex(idx)
         pages = [self.quiz_w, self.kana_w, self.kanji_w, self.decks_w,
-                 self.numbers_w, self.grammar_w,
+                 self.course_w,
                  self.stats_w, self.import_w, self.settings_w]
         w = pages[idx]
         if w is self.quiz_w:    self.quiz_w.refresh()
         elif w is self.decks_w: self.decks_w.refresh()
         elif w is self.stats_w: self.stats_w.refresh()
         elif w is self.import_w: self.import_w.refresh_decks()
-        elif w is self.grammar_w: self.grammar_w.refresh()
+        elif w is self.course_w: self.course_w.refresh()
 
     def _handle_quiz_action(self, cfg: dict, state: dict):
         self.sidebar.select(0)
