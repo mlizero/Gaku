@@ -28,6 +28,7 @@ import database as db
 import kana_data as kd
 import number_data as nd
 import grammar_data as gd
+import phrase_generator as pg
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PALETTE & STYLES
@@ -720,7 +721,7 @@ class QuizConfigWidget(QWidget):
 
         self.famille_cb = QComboBox(); self.famille_cb.setMinimumWidth(260)
         self.mode_cb    = QComboBox()
-        self.mode_cb.addItems(["🧠 Smart SRS","🎲 Aléatoire","💀 Mort Subite","🃏 Mode Anki"])
+        self.mode_cb.addItems(["🧠 Smart SRS","🎲 Aléatoire","💀 Mort Subite","🃏 Mode Anki","📝 Mode Phrase"])
         self.size_sp    = QSpinBox()
         self.size_sp.setRange(5,500); self.size_sp.setValue(20); self.size_sp.setSingleStep(5)
         self.dir_cb     = QComboBox()
@@ -788,6 +789,9 @@ class QuizConfigWidget(QWidget):
         elif "Anki" in mode:
             self.mode_desc_lbl.setText("🔄 Mode Anki : Auto-évaluation. Révélez la traduction vous-même et notez votre difficulté de mémorisation.")
             self.mode_desc_lbl.setVisible(True)
+        elif "Phrase" in mode:
+            self.mode_desc_lbl.setText("📝 Mode Phrase : Une phrase japonaise est générée avec un mot manquant. Devinez le mot d'après le contexte ! (IA Gemini)")
+            self.mode_desc_lbl.setVisible(True)
         else:
             self.mode_desc_lbl.setVisible(False)
 
@@ -818,7 +822,7 @@ class QuizConfigWidget(QWidget):
     def _emit(self):
         t       = self.famille_cb.currentText()
         famille = None if t.startswith("✨") else t
-        modes   = {0:"smart", 1:"random", 2:"infini", 3:"anki"}
+        modes   = {0:"smart", 1:"random", 2:"infini", 3:"anki", 4:"phrase"}
         did     = self.deck_cb.currentData()
         self.start_quiz.emit({
             "deck_id":    did,
@@ -1030,6 +1034,340 @@ class AnkiSessionWidget(QWidget):
             f"🃏  Vous avez révisé {self.cur} carte(s).")
         self.session_ended.emit({"total":self.cur, "correct":self.cur, "pct":100, "paused":False})
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PHRASE SESSION (V3 — Mode Phrase : deviner un mot dans une phrase contexte)
+# ══════════════════════════════════════════════════════════════════════════════
+
+class PhraseSessionWidget(QWidget):
+    session_ended = pyqtSignal(dict)
+
+    def __init__(self, config: dict, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.words = []
+        self.cur = 0
+        self.correct = 0
+        self.answered = False
+        self.session_id = None
+        self._gen_thread = None
+        self._tts_thread = None
+        self._current_phrase = None
+        self._prefetch_thread = None
+        self._prefetched_phrases = {}
+        self._build()
+        self._load_words()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setSpacing(10); root.setContentsMargins(20, 14, 20, 14)
+
+        # ── Top bar ──
+        top = QHBoxLayout()
+        self.btn_quit = QPushButton("✕ Quitter")
+        self.btn_quit.setFixedWidth(110)
+        self.btn_quit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_quit.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {ACCENT};
+                border: 2px solid #3a0d0d; border-radius: 8px; font-weight: bold;
+            }}
+            QPushButton:hover {{
+                background: {ACCENT}; color: #fff; border: 2px solid {ACCENT};
+            }}
+        """)
+        self.btn_quit.clicked.connect(self._end)
+        top.addWidget(self.btn_quit)
+
+        self.progress = QProgressBar(); self.progress.setFixedHeight(18)
+        top.addWidget(self.progress)
+
+        self.score_lbl = QLabel("✓ 0  ✗ 0")
+        self.score_lbl.setStyleSheet("font-size:15px; font-weight:bold;")
+        self.score_lbl.setFixedWidth(130)
+        self.score_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.score_lbl)
+        root.addLayout(top)
+
+        mode_lbl = QLabel("📝  MODE PHRASE — Devinez le mot manquant")
+        mode_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mode_lbl.setStyleSheet(f"font-size:12px; color:{ACCENT2}; font-weight:bold; letter-spacing:2px;")
+        root.addWidget(mode_lbl)
+
+        # ── Carte phrase ──
+        self.card = card_frame()
+        self.card.setMinimumHeight(240)
+        self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        
+        cl = QVBoxLayout(self.card)
+        cl.setSpacing(12)
+        cl.addStretch()
+
+        self.famille_lbl = QLabel("")
+        self.famille_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.famille_lbl.setStyleSheet(f"font-size:11px; color:{ACCENT}; font-weight:bold; letter-spacing:2px;")
+        cl.addWidget(self.famille_lbl)
+
+        # Phrase
+        self.phrase_lbl = QLabel("")
+        self.phrase_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.phrase_lbl.setWordWrap(True)
+        self.phrase_lbl.setStyleSheet("font-size:32px; font-weight:bold; color:#fff;")
+        cl.addWidget(self.phrase_lbl)
+
+        # Indice (Spoiler)
+        self.hint_lbl = QLabel("")
+        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_lbl.setWordWrap(True)
+        self.hint_lbl.setStyleSheet(f"font-size:16px; color:{TEXT_DIM}; font-style:italic;")
+        self.hint_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.hint_lbl.mousePressEvent = self._reveal_hint
+        cl.addWidget(self.hint_lbl)
+
+        self.loading_lbl = QLabel("⏳ Génération de la phrase…")
+        self.loading_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.loading_lbl.setStyleSheet(f"font-size:14px; color:{ACCENT2};")
+        self.loading_lbl.setVisible(False)
+        cl.addWidget(self.loading_lbl)
+
+        # TTS
+        tts_row = QHBoxLayout()
+        self.btn_tts = QPushButton("🔊")
+        self.btn_tts.setFixedSize(54, 54)
+        self.btn_tts.setStyleSheet(f"font-size:28px; background:{BG3}; border:1px solid #2a2a4a; border-radius:12px;")
+        self.btn_tts.clicked.connect(self._play_tts)
+        tts_row.addWidget(self.btn_tts, alignment=Qt.AlignmentFlag.AlignCenter)
+        cl.addLayout(tts_row)
+
+        cl.addStretch()
+        root.addWidget(self.card)
+
+        # ── QCM / Write (Idem) ──
+        self.ans_widget = QWidget()
+        ans_grid = QGridLayout(self.ans_widget); ans_grid.setSpacing(10)
+        self.ans_btns = []
+        self.correct_idx = -1
+        for i in range(4):
+            b = QPushButton(); b.setMinimumHeight(64); b.setStyleSheet(BTN_ANS)
+            b.clicked.connect(lambda _, idx=i: self._answer(idx))
+            ans_grid.addWidget(b, i // 2, i % 2)
+            self.ans_btns.append(b)
+        root.addWidget(self.ans_widget)
+
+        self.write_widget = QWidget()
+        wl = QVBoxLayout(self.write_widget); wl.setSpacing(8)
+        self.write_input = QLineEdit()
+        self.write_input.setPlaceholderText("Tapez le mot manquant en kana…")
+        self.write_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.write_input.setStyleSheet("font-size:22px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+        self.write_input.returnPressed.connect(self._submit_write)
+        wl.addWidget(self.write_input)
+        self.btn_submit = accent_btn("✓  Valider", ACCENT2)
+        self.btn_submit.clicked.connect(self._submit_write)
+        wl.addWidget(self.btn_submit, alignment=Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.write_widget)
+
+        self.feedback = QLabel("")
+        self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.feedback.setStyleSheet("font-size:14px;")
+        self.feedback.setFixedHeight(36)
+        root.addWidget(self.feedback)
+
+        self.btn_next = QPushButton("Suivant  →")
+        self.btn_next.setStyleSheet(f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;")
+        sp = self.btn_next.sizePolicy(); sp.setRetainSizeWhenHidden(True)
+        self.btn_next.setSizePolicy(sp); self.btn_next.setVisible(False)
+        self.btn_next.clicked.connect(self._next)
+        root.addWidget(self.btn_next, alignment=Qt.AlignmentFlag.AlignCenter)
+
+    def _load_words(self):
+        cfg = self.config
+        self.words = list(db.get_words_for_session(
+            cfg.get("famille"), cfg["size"], "random",
+            cfg.get("focus_only", False), cfg.get("deck_id")
+        ))
+        random.shuffle(self.words)
+        if not self.words:
+            GakuDialog.warn(self, "Aucun mot", "Aucun mot disponible pour ces paramètres.")
+            self.session_ended.emit({"total": 0, "correct": 0, "pct": 0, "paused": False})
+            return
+        self.session_id = db.create_session("phrase", cfg.get("famille") or "all", cfg)
+        self._update_progress()
+        self._generate_and_show()
+
+    def _generate_and_show(self):
+        if self.cur >= len(self.words):
+            self._end(); return
+
+        self.answered = False
+        word = self.words[self.cur]
+
+        self.phrase_lbl.setText("")
+        self.hint_lbl.setText("")
+        self.ans_widget.setVisible(False)
+        self.write_widget.setVisible(False)
+        self.feedback.setText("")
+        self.btn_next.setVisible(False)
+        self.famille_lbl.setText((word.get("famille", "") or "").upper())
+
+        if self.cur in self._prefetched_phrases:
+            self._on_phrase_ready(self._prefetched_phrases[self.cur])
+        else:
+            self.loading_lbl.setVisible(True)
+            self._gen_thread = pg.PhraseGeneratorThread(word)
+            self._gen_thread.result_ready.connect(self._on_phrase_ready)
+            self._gen_thread.error.connect(self._on_phrase_error)
+            self._gen_thread.start()
+
+    def _on_phrase_ready(self, phrase_data: dict):
+        self._current_phrase = phrase_data
+        self.loading_lbl.setVisible(False)
+
+        self.use_kana_only = _get_settings().value("phrase_kana_only", False, type=bool)
+        
+        # On lit directement les bonnes clés
+        display = phrase_data["phrase_trou_kana"] if self.use_kana_only else phrase_data["phrase_trou_kanji"]
+        hint_text = phrase_data.get("traduction", "")
+
+        display_html = display.replace("＿＿＿＿", f'<span style="color:{ACCENT}; font-weight:bold; font-size:38px;">＿＿＿＿</span>')
+        self.phrase_lbl.setText(display_html)
+        self.phrase_lbl.setTextFormat(Qt.TextFormat.RichText)
+
+        # Le Spoiler avec le mot "Indice :"
+        self._current_hint_text = hint_text
+        self._hint_revealed = False
+        spoiler_style = "background-color:#3a3a5a; color:#3a3a5a; border-radius:6px; padding: 2px 10px;"
+        self.hint_lbl.setText(f"<span style='color:#6c6c8a; font-weight:bold;'>Indice : </span><span style='{spoiler_style}'>[Traduction masquée - Cliquez pour révéler]</span>")
+
+        word = self.words[self.cur]
+        write_mode = self.config.get("write_mode", False)
+        self.ans_widget.setVisible(not write_mode)
+        self.write_widget.setVisible(write_mode)
+
+        if not write_mode:
+            correct_txt = word["kana"]
+            dist = db.get_distractors(word, 3, self.config.get("deck_id"))
+            choices = [correct_txt] + [d["kana"] for d in dist][:3]
+            while len(choices) < 4: choices.append("—")
+            random.shuffle(choices)
+            self.correct_idx = choices.index(correct_txt)
+            for btn, ans in zip(self.ans_btns, choices):
+                btn.setText(ans); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+        else:
+            self.write_input.clear(); self.write_input.setEnabled(True)
+            self.write_input.setStyleSheet("font-size:22px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+            self.btn_submit.setEnabled(True)
+            QTimer.singleShot(100, self.write_input.setFocus)
+
+        self._fade = FadeAnim(self.card, 400, 0.0, 1.0)
+        self._prefetch_next()
+
+    def _reveal_hint(self, event=None):
+        if hasattr(self, '_hint_revealed') and not self._hint_revealed:
+            self._hint_revealed = True
+            self.hint_lbl.setText(f"<span style='color:#6c6c8a; font-weight:bold;'>Indice : </span>💡 {self._current_hint_text}")
+
+    def _prefetch_next(self):
+        next_idx = self.cur + 1
+        if next_idx < len(self.words) and next_idx not in self._prefetched_phrases:
+            self._prefetch_thread = pg.PhraseGeneratorThread(self.words[next_idx])
+            self._prefetch_thread.result_ready.connect(lambda data, idx=next_idx: self._on_prefetch_ready(data, idx))
+            self._prefetch_thread.start()
+
+    def _on_prefetch_ready(self, data: dict, idx: int):
+        self._prefetched_phrases[idx] = data
+
+    def _on_phrase_error(self, err_msg: str):
+        if hasattr(self, 'loading_lbl'): self.loading_lbl.setVisible(False)
+        self.use_kana_only = _get_settings().value("phrase_kana_only", True, type=bool)
+        self.phrase_lbl.setText("⚠️ Erreur avec l'IA")
+        self.phrase_lbl.setStyleSheet(f"font-size:28px; font-weight:bold; color:{RED};")
+        self.hint_lbl.setText("Vérifiez votre connexion internet ou votre clé API Gemini.")
+        self.btn_next.setVisible(True)
+        self._prefetch_next()
+
+    def _submit_write(self):
+        if self.answered: return
+        typed = self.write_input.text().strip()
+        if not typed: return
+        self.write_input.setEnabled(False); self.btn_submit.setEnabled(False)
+        word = self.words[self.cur]
+        ok = typed.lower() == word["kana"].lower() or kd.check_romaji(typed, word.get("romaji", ""))
+        self._process_answer(ok, word)
+
+    def _answer(self, idx: int):
+        if self.answered: return
+        word = self.words[self.cur]
+        ok = (idx == self.correct_idx)
+        for i, btn in enumerate(self.ans_btns):
+            btn.setEnabled(False)
+            if i == self.correct_idx: btn.setStyleSheet(BTN_ANS_OK)
+            elif i == idx and not ok: btn.setStyleSheet(BTN_ANS_FAIL)
+        self._process_answer(ok, word)
+
+    def _process_answer(self, ok: bool, word):
+        self.answered = True
+        if ok: self.correct += 1
+
+        if sfx_enabled(): play_sfx("correct" if ok else "wrong", sfx_vol())
+
+        # Flash card
+        color = GREEN if ok else RED
+        bg = "#071f10" if ok else "#1f0707"
+        style_on = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
+        QTimer.singleShot(100, lambda: self.card.setStyleSheet(style_on))
+        QTimer.singleShot(250, lambda: self.card.setStyleSheet(""))
+        QTimer.singleShot(400, lambda: self.card.setStyleSheet(style_on))
+        QTimer.singleShot(550, lambda: self.card.setStyleSheet(""))
+
+        db.update_word_after_answer(word["id"], ok)
+        if self.session_id: db.add_session_detail(self.session_id, word["id"], ok)
+
+        old = word["niveau_maitrise"]; new = min(old + 1, 5) if ok else max(old - 1, 0)
+        fb = "✅ Correct !" if ok else f"❌ Faux. Le mot était : {word['kana']}"
+        self.feedback.setText(f"{fb}   {old} → {new}")
+        self.feedback.setStyleSheet(f"font-size:13px; color:{GREEN if ok else RED};")
+
+        # Mise à jour Phrase & Spoiler
+        if self._current_phrase:
+            display = self._current_phrase["phrase_trou_kana"] if getattr(self, 'use_kana_only', False) else self._current_phrase["phrase_trou_kanji"]
+            
+            word_color = GREEN if ok else RED
+            updated_html = display.replace("＿＿＿＿", f'<span style="color:{word_color}; font-weight:bold; font-size:38px;">{word["kana"]}</span>')
+            self.phrase_lbl.setText(updated_html)
+            self._reveal_hint()
+
+        if auto_tts():
+            expected_cur = self.cur
+            QTimer.singleShot(1200, lambda c=expected_cur: self._play_tts_safe(c))
+
+        self._update_progress()
+        self.btn_next.setVisible(True)
+
+    def _next(self):
+        self.cur += 1; self._update_progress(); self._generate_and_show()
+
+    def _update_progress(self):
+        total = len(self.words); done = self.cur; wrong = done - self.correct
+        self.progress.setRange(0, total); self.progress.setValue(done)
+        self.progress.setFormat(f"  {done} / {total}")
+        self.score_lbl.setText(f"✓ {self.correct}   ✗ {wrong}")
+
+    def _play_tts(self):
+        if not self._current_phrase: return
+        text = self._current_phrase["phrase_kana"] if getattr(self, 'use_kana_only', False) else self._current_phrase["phrase_kanji"]
+            
+        if not text or (self._tts_thread and self._tts_thread.isRunning()): return
+        self._tts_thread = TTSThread(text, tts_vol())
+        self._tts_thread.start()
+
+    def _play_tts_safe(self, expected_index):
+        if self.cur == expected_index: self._play_tts()
+
+    def _end(self):
+        total = self.cur; pct = round(self.correct / total * 100) if total else 0
+        if self.session_id: db.finish_session(self.session_id, total, self.correct)
+        self.session_ended.emit({"total": total, "correct": self.correct, "pct": pct, "paused": False})
 
 # ══════════════════════════════════════════════════════════════════════════════
 # QUIZ : SESSION (V2 intégral — avec TTS auto, timer, flash, pause/reprise)
@@ -1457,6 +1795,8 @@ class QuizWidget(QWidget):
             self.stack.removeWidget(self.session); self.session.deleteLater()
         if cfg.get("mode") == "anki":
             self.session = AnkiSessionWidget(cfg)
+        elif cfg.get("mode") == "phrase":
+            self.session = PhraseSessionWidget(cfg)
         else:
             self.session = QuizSessionWidget(cfg, resume_state)
         self.session.session_ended.connect(self._on_end)
@@ -2304,18 +2644,12 @@ class DecksWidget(QWidget):
         tr.addWidget(btn_new)
         root.addLayout(tr)
         root.addWidget(h_sep())
-
         self.deck_scroll = QScrollArea()
         self.deck_scroll.setWidgetResizable(True)
         self.deck_scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
-        
-        # --- UTILISATION DE LA NOUVELLE GRILLE ADAPTATIVE ---
         self.deck_grid = ResponsiveGrid()
         self.deck_grid.setStyleSheet("background:transparent;")
-        
-        # C'est cette ligne qui plantait, on lui donne bien la nouvelle grille !
         self.deck_scroll.setWidget(self.deck_grid) 
-        # ----------------------------------------------------
 
         root.addWidget(self.deck_scroll)
         self.stack.addWidget(w)
@@ -2405,18 +2739,24 @@ class DecksWidget(QWidget):
         self._current_deck_id = None
 
     def refresh(self):
-        # On vide notre nouvelle grille adaptative
         self.deck_grid.clear()
-        
-        # On désactive la barre de défilement horizontale
         self.deck_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         decks = db.get_decks()
         if not decks:
-            empty = QLabel("Aucun deck.\nImportez des cartes ou ajoutez un deck depuis la bibliothèque !")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(f"color:{TEXT_DIM}; font-size:16px;")
-            self.deck_grid.addWidget(empty)
+            empty_container = QWidget()
+            main_v_lay = QVBoxLayout(empty_container)
+            h_centering_lay = QHBoxLayout()
+            empty_lbl = QLabel("Aucun deck.\nImportez des cartes ou ajoutez un deck depuis la bibliothèque !")
+            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty_lbl.setStyleSheet(f"color:{TEXT_DIM}; font-size:16px; font-weight: bold;")
+            h_centering_lay.addStretch()
+            h_centering_lay.addWidget(empty_lbl)
+            h_centering_lay.addStretch()
+            main_v_lay.addStretch() 
+            main_v_lay.addLayout(h_centering_lay)
+            main_v_lay.addStretch()
+            self.deck_grid.addWidget(empty_container)
         else:
             for d in decks:
                 is_lib = bool(d.get("is_library"))
@@ -3077,10 +3417,16 @@ class GrammarWidget(QWidget):
         self._populate_list()
 
     def _populate_list(self):
+        try:
+            if not self.list_lay: return
+        except RuntimeError:
+            return
+
         # On vide juste l'intérieur de la page, sans détruire la page elle-même
         while self.list_lay.count():
             item = self.list_lay.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
+            if item.widget(): 
+                item.widget().deleteLater()
 
         t = QLabel("📖  Grammaire & Conjugaison"); t.setObjectName("title")
         self.list_lay.addWidget(t); self.list_lay.addWidget(h_sep())
@@ -3867,7 +4213,7 @@ class ImportWidget(QWidget):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PARAMÈTRES (V2 intégral + gestion profil V3)
+# PARAMÈTRES (V2 intégral + gestion profil + Paramètres IA V3)
 # ══════════════════════════════════════════════════════════════════════════════
 
 class SettingsWidget(QWidget):
@@ -3896,6 +4242,9 @@ class SettingsWidget(QWidget):
         self.profile_lbl = QLabel(p["name"] if p else "—")
         self.profile_lbl.setStyleSheet("font-size:18px; font-weight:bold;")
         pl.addRow("Profil :", self.profile_lbl)
+        self.remember_profile_chk = QCheckBox("Lancer automatiquement ce profil au démarrage")
+        self.remember_profile_chk.setChecked(bool(self.s.value("remember_profile", False, type=bool)))
+        pl.addRow(self.remember_profile_chk)
         btn_switch = QPushButton("🔄  Changer de profil")
         btn_switch.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_switch.setStyleSheet(f"padding:10px 20px; border-radius:8px;")
@@ -3955,6 +4304,17 @@ class SettingsWidget(QWidget):
         dl.addRow("Affichage des réponses :", self.rev_cb)
         il.addWidget(dir_box)
 
+        # ── IA Phrases ──
+        ai_box = QGroupBox("🤖  Générateur de Phrases (IA)")
+        al = QFormLayout(ai_box); al.setSpacing(12)
+        
+        self.phrase_kana_chk = QCheckBox("Afficher les phrases 100% en Kana (Cacher les Kanji)")
+        self.phrase_kana_chk.setChecked(bool(self.s.value("phrase_kana_only", True, type=bool)))
+        al.addRow(self.phrase_kana_chk)
+        
+        al.addRow(QLabel("Clé API Gemini"))
+        il.addWidget(ai_box)
+
         # ── Sauvegarde ──
         btn_save = accent_btn("💾  Sauvegarder", GREEN)
         btn_save.clicked.connect(self._save)
@@ -3972,12 +4332,13 @@ class SettingsWidget(QWidget):
         self.s.setValue("timer_enabled",self.timer_chk.isChecked())
         self.s.setValue("timer_seconds",self.timer_sp.value())
         self.s.setValue("reverse_display", self.rev_cb.currentIndex())
+        self.s.setValue("phrase_kana_only", self.phrase_kana_chk.isChecked())
+        self.s.setValue("remember_profile", self.remember_profile_chk.isChecked())
         self.s.sync()
         self.save_lbl.setText("✅  Paramètres sauvegardés !")
         QTimer.singleShot(3000, lambda: self.save_lbl.setText(""))
 
     def has_unsaved_changes(self) -> bool:
-        """Vérifie si les options à l'écran diffèrent de la configuration enregistrée."""
         if self.sfx_chk.isChecked() != bool(self.s.value("sfx_enabled", True, type=bool)): return True
         if self.sfx_vol.value() != self.s.value("sfx_volume", 70, type=int): return True
         if self.auto_tts_chk.isChecked() != bool(self.s.value("auto_tts", False, type=bool)): return True
@@ -3985,10 +4346,11 @@ class SettingsWidget(QWidget):
         if self.timer_chk.isChecked() != bool(self.s.value("timer_enabled", False, type=bool)): return True
         if self.timer_sp.value() != self.s.value("timer_seconds", 10, type=int): return True
         if self.rev_cb.currentIndex() != self.s.value("reverse_display", 0, type=int): return True
+        if self.remember_profile_chk.isChecked() != bool(self.s.value("remember_profile", False, type=bool)): return True
+        if self.phrase_kana_chk.isChecked() != bool(self.s.value("phrase_kana_only", True, type=bool)): return True
         return False
 
     def refresh(self):
-        """Restaure visuellement les valeurs sauvegardées si l'utilisateur quitte sans enregistrer."""
         self.sfx_chk.setChecked(bool(self.s.value("sfx_enabled", True, type=bool)))
         self.sfx_vol.setValue(self.s.value("sfx_volume", 70, type=int))
         self.auto_tts_chk.setChecked(bool(self.s.value("auto_tts", False, type=bool)))
@@ -3996,7 +4358,8 @@ class SettingsWidget(QWidget):
         self.timer_chk.setChecked(bool(self.s.value("timer_enabled", False, type=bool)))
         self.timer_sp.setValue(self.s.value("timer_seconds", 10, type=int))
         self.rev_cb.setCurrentIndex(self.s.value("reverse_display", 0, type=int))
-
+        self.phrase_kana_chk.setChecked(bool(self.s.value("phrase_kana_only", True, type=bool)))
+        self.remember_profile_chk.setChecked(bool(self.s.value("remember_profile", False, type=bool)))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # FENÊTRE PRINCIPALE (V3 — 9 pages)
@@ -4111,26 +4474,27 @@ class MainWindow(QMainWindow):
             self.stack.removeWidget(widget)
             widget.deleteLater()
 
-        # 3. On recrée TOUTES les pages de zéro (avec les données du nouveau profil !)
+        # 3. On recrée TOUTES les pages de zéro
         self.quiz_w     = QuizWidget()
         self.kana_w     = KanaQuizWidget()
         self.kanji_w    = KanjiWidget()
         self.decks_w    = DecksWidget()
-        self.numbers_w  = NumbersWidget()
-        self.grammar_w  = GrammarWidget()
+        # Correction ici : Utilisation du widget CourseWidget unique
+        self.course_w   = CourseWidget() 
         self.stats_w    = StatsWidget()
         self.stats_w.request_quiz_action.connect(self._handle_quiz_action)
         self.import_w   = ImportWidget()
         self.settings_w = SettingsWidget()
         self.settings_w.switch_profile_signal.connect(self._switch_profile)
 
+        # On ajoute les widgets dans le bon ordre à la stack (0 à 7)
         for w in [self.quiz_w, self.kana_w, self.kanji_w, self.decks_w,
-                  self.numbers_w, self.grammar_w,
-                  self.stats_w, self.import_w, self.settings_w]:
+                  self.course_w, self.stats_w, self.import_w, self.settings_w]:
             self.stack.addWidget(w)
 
         self.import_w.imported.connect(self._on_import)
 
+        # On force la sidebar à revenir sur le Quiz (index 0)
         self.sidebar.blockSignals(True)
         self.sidebar.select(0)
         self.sidebar.blockSignals(False)
@@ -4172,22 +4536,33 @@ def main():
         if f.exactMatch():
             app.setFont(f); break
 
-    # ── Sélection du profil ──
+    # ── Sélection du profil (MODIFIÉ) ──
     profiles = db.get_profiles()
     if not profiles:
-        # Créer un profil par défaut
         db.create_profile("Joueur 1")
         profiles = db.get_profiles()
 
-    if len(profiles) == 1:
-        # Un seul profil : on le sélectionne automatiquement
-        db.set_active_profile(profiles[0]["id"])
-    else:
-        # Plusieurs profils : dialogue de sélection
-        dlg = ProfileSelector()
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            sys.exit(0)
-        db.set_active_profile(dlg.selected_id)
+    settings = QSettings("Gaku", "V3")
+    remember_active = bool(settings.value("remember_profile", False, type=bool))
+    last_profile_id = settings.value("active_profile_id", -1, type=int)
+
+    selected_id = None
+
+    if remember_active and last_profile_id != -1:
+        if any(p["id"] == last_profile_id for p in profiles):
+            selected_id = last_profile_id
+
+    if selected_id is None:
+        if len(profiles) == 1:
+            selected_id = profiles[0]["id"]
+        else:
+            dlg = ProfileSelector()
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                sys.exit(0)
+            selected_id = dlg.selected_id
+    db.set_active_profile(selected_id)
+    
+    settings.setValue("active_profile_id", selected_id)
 
     # Migrer les cartes orphelines (V2 → V3)
     db.migrate_orphan_words(db.get_active_profile_id())
