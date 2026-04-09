@@ -213,6 +213,39 @@ BTN_KANA_SEL = f"""
     }}
 """
 
+def simple_kana_to_romaji(kana_str: str) -> str:
+    """Convertit une chaîne de kana en romaji de façon basique à l'aide de kana_data.py."""
+    if not kana_str or kana_str == "—":
+        return "—"
+    
+    if not hasattr(simple_kana_to_romaji, "_mapping"):
+        mapping = {}
+        for group in kd.HIRAGANA.values():
+            for kana, romaji in group:
+                mapping[kana] = romaji
+        for group in kd.KATAKANA.values():
+            for kana, romaji in group:
+                mapping[kana] = romaji
+        simple_kana_to_romaji._mapping = mapping
+        
+    res = ""
+    i = 0
+    while i < len(kana_str):
+        if i + 1 < len(kana_str) and kana_str[i:i+2] in simple_kana_to_romaji._mapping:
+            res += simple_kana_to_romaji._mapping[kana_str[i:i+2]]
+            i += 2
+        # Sinon les caractères simples
+        elif kana_str[i] in simple_kana_to_romaji._mapping:
+            res += simple_kana_to_romaji._mapping[kana_str[i]]
+            i += 1
+        elif kana_str[i] == "、":
+            res += ", "
+            i += 1
+        else:
+            res += kana_str[i]
+            i += 1
+    return res
+
 # ══════════════════════════════════════════════════════════════════════════════
 # HELPERS UI
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2320,14 +2353,37 @@ KANJI_LISTS = {
 class KanjiApiThread(QThread):
     result_ready = pyqtSignal(dict)
     error        = pyqtSignal(str)
+    
     def __init__(self, url, parent=None):
-        super().__init__(parent); self.url = url
+        super().__init__(parent)
+        self.url = url
+        
     def run(self):
         try:
             req = urllib_request.Request(self.url, headers={"User-Agent":"Gaku/3.0"})
             with urllib_request.urlopen(req, timeout=6) as resp:
                 data = json.loads(resp.read().decode())
-                self.result_ready.emit({"list": data} if isinstance(data, list) else data)
+                
+            # --- NOUVEAU : Traduction automatique de l'Anglais vers le Français ---
+            if isinstance(data, dict) and "meanings" in data and data["meanings"]:
+                # On regroupe les sens anglais (ex: "before / in front")
+                meanings_en = " / ".join(data["meanings"][:4])
+                from urllib.parse import quote
+                
+                # API publique et gratuite de Google Translate
+                gt_url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=fr&dt=t&q={quote(meanings_en)}"
+                try:
+                    req_t = urllib_request.Request(gt_url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib_request.urlopen(req_t, timeout=3) as resp_t:
+                        t_data = json.loads(resp_t.read().decode())
+                        # Reconstitution de la phrase traduite
+                        fr_meaning = "".join([sentence[0] for sentence in t_data[0]])
+                        data["meanings_fr"] = fr_meaning.lower()
+                except Exception as e:
+                    print(f"Erreur de traduction : {e}")
+                    data["meanings_fr"] = meanings_en # Fallback en anglais si pas d'internet
+                    
+            self.result_ready.emit({"list": data} if isinstance(data, list) else data)
         except Exception as e:
             self.error.emit(str(e))
 
@@ -2380,42 +2436,72 @@ class KanjiWidget(QWidget):
         root.addLayout(nav)
 
         self.kanji_card = card_frame(glow=True)
-        self.kanji_card.setMinimumHeight(380)
+        self.kanji_card.setMinimumHeight(400)
         kl = QVBoxLayout(self.kanji_card); kl.setAlignment(Qt.AlignmentFlag.AlignCenter); kl.setSpacing(12)
 
         self.kanji_char = QLabel("—")
         self.kanji_char.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.kanji_char.setStyleSheet("font-size:100px; font-weight:bold; color:#fff;")
+        self.kanji_char.setStyleSheet("font-size:110px; font-weight:bold; color:#fff;")
         kl.addWidget(self.kanji_char)
+
+        # --- NOUVEAU : LA TRADUCTION MISE EN AVANT ---
+        self.meanings_lbl = QLabel("—")
+        self.meanings_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.meanings_lbl.setStyleSheet(f"font-size:26px; font-weight:bold; color:{ACCENT2};")
+        self.meanings_lbl.setWordWrap(True)
+        kl.addWidget(self.meanings_lbl)
 
         self.stroke_lbl = QLabel("")
         self.stroke_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.stroke_lbl.setStyleSheet(f"font-size:13px; color:{TEXT_DIM};")
+        self.stroke_lbl.setStyleSheet(f"font-size:13px; color:{TEXT_DIM}; margin-bottom: 10px;")
         kl.addWidget(self.stroke_lbl)
+        
         kl.addWidget(h_sep())
 
+        # --- CORRECTION DES BLOCS DE LECTURE (Fini les mots coupés + Romaji) ---
         readings_row = QHBoxLayout()
-        for attr, title, color in [
-            ("onyomi_lbl","音読み Onyomi",ACCENT2), ("kunyomi_lbl","訓読み Kunyomi",ACCENT),
+        readings_row.setSpacing(16)
+        for attr_kana, attr_romaji, title, color in [
+            ("onyomi_lbl", "onyomi_romaji_lbl", "音読み (Onyomi)", ACCENT2), 
+            ("kunyomi_lbl", "kunyomi_romaji_lbl", "訓読み (Kunyomi)", ACCENT),
         ]:
-            box = QGroupBox(title)
-            box.setStyleSheet(f"QGroupBox::title {{ color:{color}; }}")
+            box = QWidget()
+            box.setStyleSheet(f"background:{BG3}; border-radius:10px;")
             bl = QVBoxLayout(box)
-            lbl_w = QLabel("—"); lbl_w.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl_w.setStyleSheet("font-size:20px; font-weight:bold;"); lbl_w.setWordWrap(True)
-            bl.addWidget(lbl_w); setattr(self, attr, lbl_w)
+            bl.setContentsMargins(12, 12, 12, 12)
+            
+            tl = QLabel(title)
+            tl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            tl.setStyleSheet(f"color:{color}; font-size:13px; font-weight:bold;")
+            bl.addWidget(tl)
+            
+            lbl_w = QLabel("—")
+            lbl_w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_w.setStyleSheet("font-size:18px; font-weight:bold; color:#fff;")
+            lbl_w.setWordWrap(True)
+            bl.addWidget(lbl_w)
+            
+            # --- NOUVEAU : Label pour le Romaji ---
+            lbl_r = QLabel("—")
+            lbl_r.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_r.setStyleSheet(f"font-size:14px; color:{TEXT_DIM};")
+            lbl_r.setWordWrap(True)
+            bl.addWidget(lbl_r)
+            
+            setattr(self, attr_kana, lbl_w)
+            setattr(self, attr_romaji, lbl_r) # On stocke la réf du romaji
             readings_row.addWidget(box)
+            
         kl.addLayout(readings_row)
 
-        self.meanings_lbl = QLabel("—")
-        self.meanings_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.meanings_lbl.setStyleSheet("font-size:17px;"); self.meanings_lbl.setWordWrap(True)
-        kl.addWidget(self.meanings_lbl)
-
         btn_tts_k = QPushButton("🔊 Écouter"); btn_tts_k.setFixedWidth(130)
+        btn_tts_k.setStyleSheet(f"background:{BG4}; border-radius:8px; padding: 8px; margin-top: 10px;")
         btn_tts_k.clicked.connect(self._play_tts)
         kl.addWidget(btn_tts_k, alignment=Qt.AlignmentFlag.AlignCenter)
+        
         root.addWidget(self.kanji_card); root.addStretch()
+
+    
 
     def _load_level(self):
         label = self.level_cb.currentText()
@@ -2439,7 +2525,7 @@ class KanjiWidget(QWidget):
         self.idx_lbl.setText(f"{self.cur_idx+1} / {len(self.kanji_list)}")
         self.kanji_char.setText("⏳")
         self.onyomi_lbl.setText("…"); self.kunyomi_lbl.setText("…")
-        self.meanings_lbl.setText("…"); self.stroke_lbl.setText("")
+        self.meanings_lbl.setText("Traduction en cours…"); self.stroke_lbl.setText("")
         from urllib.parse import quote
         t = KanjiApiThread(f"https://kanjiapi.dev/v1/kanji/{quote(kanji)}")
         t.result_ready.connect(self._on_kanji)
@@ -2448,9 +2534,14 @@ class KanjiWidget(QWidget):
 
     def _on_kanji(self, d):
         self.kanji_char.setText(d.get("kanji","?"))
-        self.onyomi_lbl.setText("、".join(d.get("on_readings",[])) or "—")
-        self.kunyomi_lbl.setText("、".join(d.get("kun_readings",[])) or "—")
-        self.meanings_lbl.setText(" / ".join(d.get("meanings",[])[:5]) or "—")
+        on_kana = "、".join(d.get("on_readings",[])) or "—"
+        kun_kana = "、".join(d.get("kun_readings",[])) or "—"
+        self.onyomi_lbl.setText(on_kana)
+        self.kunyomi_lbl.setText(kun_kana)
+        self.onyomi_romaji_lbl.setText(simple_kana_to_romaji(on_kana))
+        self.kunyomi_romaji_lbl.setText(simple_kana_to_romaji(kun_kana))
+        fr_text = d.get("meanings_fr", "—")
+        self.meanings_lbl.setText(fr_text.capitalize())
         sc = d.get("stroke_count"); jlpt = d.get("jlpt")
         jlpt_str = f"  •  Niveau JLPT N{jlpt}" if jlpt else ""
         self.stroke_lbl.setText(f"✏️ {sc} traits{jlpt_str}" if sc else "")
@@ -2458,9 +2549,11 @@ class KanjiWidget(QWidget):
     def _prev(self):
         if self.kanji_list and self.cur_idx > 0:
             self.cur_idx -= 1; self._show_kanji()
+            
     def _next_k(self):
         if self.kanji_list and self.cur_idx < len(self.kanji_list)-1:
             self.cur_idx += 1; self._show_kanji()
+            
     def _play_tts(self):
         kanji = self.kanji_char.text()
         if kanji in ("—","❌","⏳"): return
@@ -3408,26 +3501,14 @@ class GrammarWidget(QWidget):
         self.stack.setCurrentIndex(0)
 
     def _build_list(self):
-        # On crée le conteneur principal UNE SEULE FOIS (ça évite le bug de la page vide)
         self.list_w = QWidget()
         self.list_lay = QVBoxLayout(self.list_w)
         self.list_lay.setContentsMargins(20,16,20,16)
         self.list_lay.setSpacing(14)
-        self.stack.addWidget(self.list_w)
+        self.stack.insertWidget(0, self.list_w)
         self._populate_list()
 
     def _populate_list(self):
-        try:
-            if not self.list_lay: return
-        except RuntimeError:
-            return
-
-        # On vide juste l'intérieur de la page, sans détruire la page elle-même
-        while self.list_lay.count():
-            item = self.list_lay.takeAt(0)
-            if item.widget(): 
-                item.widget().deleteLater()
-
         t = QLabel("📖  Grammaire & Conjugaison"); t.setObjectName("title")
         self.list_lay.addWidget(t); self.list_lay.addWidget(h_sep())
 
@@ -3622,7 +3703,12 @@ class GrammarWidget(QWidget):
         self.stack.setCurrentIndex(0)
 
     def refresh(self):
-        self._populate_list()
+        old_w = self.stack.widget(0)
+        if old_w:
+            self.stack.removeWidget(old_w)
+            old_w.deleteLater()
+        
+        self._build_list()
         self.stack.setCurrentIndex(0)
 
 
