@@ -2655,36 +2655,65 @@ class ResponsiveGrid(QWidget):
             self.grid.removeWidget(widget)
             self.grid.addWidget(widget, i // cols, i % cols)
 
+from PyQt6.QtCore import QVariantAnimation, pyqtProperty
+
 class FannedDeckWidget(QWidget):
-    """Dessine un effet de cartes empilées en éventail très serré."""
+    """Dessine un effet de cartes empilées s'ouvrant en éventail au survol."""
     def __init__(self, is_library=False, card_count=0, parent=None):
         super().__init__(parent)
-        # La zone transparente reste large, mais l'éventail sera plus compact
         self.setFixedSize(320, 270)
         self.is_library = is_library
         self.card_count = card_count
+        
+        # --- NOUVEAU : Paramètres d'animation ---
+        self._fan_progress = 0.0  # 0.0 = fermé, 1.0 = ouvert max
+        
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(250)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.anim.valueChanged.connect(self._update_progress)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
+    # --- Propriété pour l'animation ---
+    def _update_progress(self, value):
+        self._fan_progress = value
+        self.update() # Force le redessin à chaque frame
+
+    # --- Événements de survol (Hover) ---
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.anim.stop()
+        self.anim.setStartValue(self._fan_progress)
+        self.anim.setEndValue(1.0)
+        self.anim.start()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.anim.stop()
+        self.anim.setStartValue(self._fan_progress)
+        self.anim.setEndValue(0.0) 
+        self.anim.start()
+
+    # --- Le dessin (mis à jour avec l'animation) ---
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         w, h = self.width(), self.height()
-        
-        # Dimensions originales pour la largeur (210) et augmentées pour la hauteur (190)
         card_w, card_h = 210, 190 
         cx, cy = (w - card_w) // 2, 35 
         
-        # Le point de pivot est abaissé pour garder l'effet serré en bas
         pivot_x, pivot_y = w / 2, h + 120 
 
-        # --- LOGIQUE DYNAMIQUE : Angles extrêmement resserrés ---
+        # Angles maxibles (éventail ouvert à 100%)
         if self.card_count <= 50:
-            angles = [-4, 4, 0] # 3 cartes
+            target_angles = [-4, 4, 0] 
         elif self.card_count <= 200:
-            angles = [-6, 6, -3, 3, 0] # 5 cartes
+            target_angles = [-6, 6, -3, 3, 0] 
         else:
-            # Même avec 7 cartes, l'angle max ne dépasse pas 8 degrés !
-            angles = [-8, 8, -5, 5, -2, 2, 0] 
+            target_angles = [-8, 8, -5, 5, -2, 2, 0] 
+
+        current_angles = [angle * self._fan_progress for angle in target_angles]
 
         def draw_card(angle, bg_color, border_color):
             p.save()
@@ -2696,15 +2725,13 @@ class FannedDeckWidget(QWidget):
             p.drawRoundedRect(cx, cy, card_w, card_h, 12, 12)
             p.restore()
 
-        # Bordure cyan pour la Bibliothèque, gris clair pour les decks personnels
         border_front = ACCENT2 if self.is_library else "#5c5c7a"
         
-        for i, angle in enumerate(angles):
-            if angle == 0:
-                # La carte principale (sur le dessus)
+        # On dessine avec les angles actuellement animés
+        for i, angle in enumerate(current_angles):
+            if i == len(current_angles) - 1: # La dernière carte de la liste est toujours celle de face (0)
                 draw_card(angle, BG2, border_front)
             else:
-                # Cartes en arrière-plan, plus sombres
                 bg = "#15152a" if i % 2 == 0 else "#1a1a30"
                 draw_card(angle, bg, "#252540")
 
