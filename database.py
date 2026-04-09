@@ -6,6 +6,8 @@ import sys, sqlite3, csv, json, random
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import lib_deck
+
 _CFG_FILE = Path.home() / ".gaku" / "config.json"
 
 def _load_cfg() -> dict:
@@ -445,43 +447,28 @@ def set_grammar_progress(lesson_id, completed=1, score=0, profile_id=None):
         c.execute("INSERT INTO grammar_progress(profile_id,lesson_id,completed,score) VALUES(?,?,?,?) ON CONFLICT(profile_id,lesson_id) DO UPDATE SET completed=?,score=?",(pid,lesson_id,completed,score,completed,score))
 
 # ═══ Library Decks ═════════════════════════════════════════
-LIBRARY_DECKS = {
-    "JLPT N5 - Vocabulaire": [
-        ("いち","一","ichi","un","Nombres",""),("に","二","ni","deux","Nombres",""),("さん","三","san","trois","Nombres",""),
-        ("し","四","shi","quatre","Nombres",""),("ご","五","go","cinq","Nombres",""),("ろく","六","roku","six","Nombres",""),
-        ("なな","七","nana","sept","Nombres",""),("はち","八","hachi","huit","Nombres",""),("きゅう","九","kyuu","neuf","Nombres",""),
-        ("じゅう","十","juu","dix","Nombres",""),("ひゃく","百","hyaku","cent","Nombres",""),("せん","千","sen","mille","Nombres",""),
-        ("ひと","人","hito","personne","Noms",""),("おとこ","男","otoko","homme","Noms",""),("おんな","女","onna","femme","Noms",""),
-        ("こども","子供","kodomo","enfant","Noms",""),("がくせい","学生","gakusei","étudiant","Noms",""),
-        ("せんせい","先生","sensei","professeur","Noms",""),("ともだち","友達","tomodachi","ami","Noms",""),
-        ("みず","水","mizu","eau","Noms",""),("ほん","本","hon","livre","Noms",""),("くるま","車","kuruma","voiture","Noms",""),
-        ("でんしゃ","電車","densha","train","Noms",""),("いえ","家","ie","maison","Noms",""),
-        ("がっこう","学校","gakkou","école","Noms",""),("えき","駅","eki","gare","Noms",""),
-        ("たべる","食べる","taberu","manger","Verbes",""),("のむ","飲む","nomu","boire","Verbes",""),
-        ("いく","行く","iku","aller","Verbes",""),("くる","来る","kuru","venir","Verbes",""),
-        ("みる","見る","miru","voir","Verbes",""),("きく","聞く","kiku","écouter","Verbes",""),
-        ("はなす","話す","hanasu","parler","Verbes",""),("よむ","読む","yomu","lire","Verbes",""),
-        ("かく","書く","kaku","écrire","Verbes",""),("かう","買う","kau","acheter","Verbes",""),
-        ("おおきい","大きい","ookii","grand","Adjectifs",""),("ちいさい","小さい","chiisai","petit","Adjectifs",""),
-        ("あたらしい","新しい","atarashii","nouveau","Adjectifs",""),("いい","良い","ii","bon","Adjectifs",""),
-        ("たかい","高い","takai","cher / haut","Adjectifs",""),("やすい","安い","yasui","bon marché","Adjectifs",""),
-    ],
-    "Salutations & Expressions": [
-        ("こんにちは","","konnichiwa","bonjour","Salutations","L'après-midi"),
-        ("おはようございます","","ohayou gozaimasu","bonjour (matin)","Salutations","Poli"),
-        ("こんばんは","","konbanwa","bonsoir","Salutations",""),
-        ("おやすみなさい","","oyasuminasai","bonne nuit","Salutations",""),
-        ("さようなら","","sayounara","au revoir","Salutations",""),
-        ("ありがとうございます","","arigatou gozaimasu","merci","Expressions","Poli"),
-        ("すみません","","sumimasen","excusez-moi","Expressions",""),
-        ("ごめんなさい","","gomen nasai","pardon","Expressions",""),
-        ("おねがいします","","onegai shimasu","s'il vous plaît","Expressions",""),
-        ("いただきます","","itadakimasu","bon appétit","Expressions","Avant de manger"),
-        ("はい","","hai","oui","Expressions",""),("いいえ","","iie","non","Expressions",""),
-        ("だいじょうぶ","大丈夫","daijoubu","ça va / pas de souci","Expressions",""),
-        ("わかりました","","wakarimashita","j'ai compris","Expressions",""),
-    ],
-}
+
+LIBRARY_DECKS = lib_deck.LIBRARY_DECKS
+
+def install_library_deck(deck_key, profile_id=None):
+    pid = profile_id or _active_profile_id
+    if deck_key not in LIBRARY_DECKS: return None, 0
+    
+    with get_connection() as c:
+        existing = c.execute("SELECT id FROM decks WHERE profile_id=? AND name=?", (pid, deck_key)).fetchone()
+        if existing:
+            return -1, 0 
+            
+    did = create_deck(deck_key, "Deck pré-installé Gaku", pid, is_library=1)
+    added = 0
+    with get_connection() as c:
+        for kana, kanji, romaji, trad, fam, sens in LIBRARY_DECKS[deck_key]:
+            c.execute("INSERT INTO words(deck_id,kana,kanji,romaji,traduction,famille,sens_exemple) VALUES(?,?,?,?,?,?,?)",
+                      (did, kana, kanji, romaji, trad, fam, sens))
+            added += 1
+    return did, added
+
+
 def install_library_deck(deck_key, profile_id=None):
     pid = profile_id or _active_profile_id
     if deck_key not in LIBRARY_DECKS: return None, 0

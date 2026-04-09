@@ -4151,6 +4151,158 @@ class StatsWidget(QWidget):
             empty.setStyleSheet(f"color:{TEXT_DIM}; font-style:italic;")
             self.charts_layout.addWidget(empty)
 
+class LibraryStoreDialog(QDialog):
+    """Fenêtre listant tous les decks pré-installés (Design Moderne 3 colonnes)."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Bibliothèque Gaku")
+        # On agrandit un peu la fenêtre pour bien faire tenir les 3 colonnes
+        self.setMinimumSize(1020, 700) 
+        self.setModal(True)
+        self.setStyleSheet(f"QDialog {{ background:{BG}; }}")
+        self.installed_count = 0
+        self._build()
+
+    def _build(self):
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0,0,0,0)
+        lay.setSpacing(0)
+
+        # ── HEADER ──
+        header = QWidget()
+        header.setStyleSheet(f"background:{BG2}; border-bottom:1px solid #252540;")
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(30,20,30,20)
+        t = QLabel("📚  Bibliothèque Gaku")
+        t.setStyleSheet(f"font-size:22px; font-weight:bold; color:{ACCENT2};")
+        hl.addWidget(t)
+        hl.addStretch()
+        close_btn = QPushButton("✕")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(f"font-size:22px; font-weight:bold; color:{TEXT_DIM}; background:transparent;")
+        close_btn.clicked.connect(self.accept)
+        hl.addWidget(close_btn)
+        lay.addWidget(header)
+
+        # ── SCROLL AREA ──
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border:none; background:transparent; }")
+        
+        container = QWidget()
+        container.setStyleSheet("background:transparent;")
+        
+        # On utilise un QGridLayout classique pour forcer exactement 3 colonnes
+        grid = QGridLayout(container)
+        grid.setSpacing(25) # Espacement entre les cartes
+        grid.setContentsMargins(30, 30, 30, 30)
+        grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        current_decks = [d["name"] for d in db.get_decks()]
+
+        # Dictionnaire pour associer chaque thème à un emoji et une couleur
+        visuals = {
+            "JLPT N5 - Vocabulaire essentiel": ("📝", "#4ea8de"), # Bleu clair
+            "Salutations & Expressions":       ("💬", "#ff8fa3"), # Rose
+            "Nombres, Heures & Compteurs":     ("🔢", "#ffd166"), # Jaune
+            "Jours, Mois & Calendrier":        ("📅", "#06d6a0"), # Vert menthe
+            "Vêtements & Accessories":         ("👕", "#b5179e"), # Violet
+            "Nourriture & Boissons":           ("🍱", "#2dc653"), # Vert
+            "Maison & Vie quotidienne":        ("🏠", "#4ea8de"),
+            "Ville, Transports & Directions":  ("🚉", "#ffd166"),
+            "École & Études":                  ("🎒", "#ff8fa3"),
+            "Corps & Santé":                   ("🏥", "#06d6a0"),
+            "Travail & Société":               ("🏢", "#b5179e"),
+            "Nature, Météo & Animaux":         ("🌳", "#2dc653"),
+            "Couleurs & Formes":               ("🎨", "#b5179e"),
+            "Émotions & Sentiments":           ("💖", "#ff8fa3"),
+            "Technologie & Communication":     ("📱", "#06d6a0"),
+            "Loisirs & Sports":                ("⚽","#4ea8de" ),
+            "Achats & Argent":                 ("💴", "#ffd166"),
+        }
+
+        row, col = 0, 0
+
+        for key, cards in db.LIBRARY_DECKS.items():
+            icon_str, border_color = visuals.get(key, ("📚", ACCENT2))
+
+            # ── LA CARTE ──
+            card = QFrame()
+            card.setObjectName("card_frame") # Nommer l'objet pour un ciblage précis
+            card.setFixedSize(280, 230)
+            
+            card.setStyleSheet(f"""
+                QFrame#card_frame {{
+                    background-color: {BG3};
+                    border-left: 8px solid {border_color};
+                    
+                    /* Coins asymétriques: Droits à gauche, arrondis à droite */
+                    border-top-left-radius: 0px;
+                    border-bottom-left-radius: 0px;
+                    border-top-right-radius: 12px;
+                    border-bottom-right-radius: 12px;
+                }}
+            """)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(20, 24, 20, 20)
+            cl.setSpacing(8)
+
+            # Icône
+            icon_lbl = QLabel(icon_str)
+            icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon_lbl.setStyleSheet("font-size: 42px; background: transparent;")
+            cl.addWidget(icon_lbl)
+
+            # Titre
+            title = QLabel(key)
+            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            title.setStyleSheet("font-size: 16px; font-weight: bold; color: #ffffff; background: transparent;")
+            title.setWordWrap(True)
+            cl.addWidget(title)
+
+            # Sous-titre (Nombre de cartes)
+            count = QLabel(f"{len(cards)} cartes")
+            count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            count.setStyleSheet(f"font-size: 13px; color: {TEXT_DIM}; background: transparent;")
+            cl.addWidget(count)
+
+            cl.addStretch()
+
+            # Bouton
+            is_installed = key in current_decks
+            btn = QPushButton("✅  Installé" if is_installed else "＋  Ajouter")
+            btn.setFixedHeight(36)
+            
+            if is_installed:
+                btn.setEnabled(False)
+                btn.setStyleSheet(f"background:#113320; color:{GREEN}; border-radius:8px; font-weight:bold; font-size:13px; border:none;")
+            else:
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet(f"""
+                    QPushButton {{ background:#252540; color:#ffffff; border-radius:8px; font-weight:bold; font-size:13px; border:none; }}
+                    QPushButton:hover {{ background:{border_color}; color:#ffffff; }}
+                """)
+                btn.clicked.connect(lambda _, k=key, b=btn: self._install(k, b))
+                
+            cl.addWidget(btn)
+            
+            grid.addWidget(card, row, col)
+            col += 1
+            if col > 2:
+                col = 0
+                row += 1
+
+        scroll.setWidget(container)
+        lay.addWidget(scroll)
+
+    def _install(self, key, btn):
+        did, n = db.install_library_deck(key)
+        if did and did != -1:
+            btn.setText("✅  Installé")
+            btn.setEnabled(False)
+            btn.setStyleSheet(f"background:#113320; color:{GREEN}; border-radius:8px; font-weight:bold; font-size:13px; border:none;")
+            self.installed_count += 1
+            GakuDialog.info(self, "Succès", f"Le deck « {key} » a été ajouté à votre collection !")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # IMPORTATION (V3 — avec bibliothèque + import ciblé dans un deck)
@@ -4169,24 +4321,28 @@ class ImportWidget(QWidget):
         t = QLabel("📥  Importer des Cartes"); t.setObjectName("title")
         root.addWidget(t); root.addWidget(h_sep())
 
-        # ── Bibliothèque pré-installée ──
+        # ── Bibliothèque pré-installée (MODIFIÉ POUR BOUTON) ──
         lib_box = QGroupBox("📚  Bibliothèque Gaku (Decks pré-installés)")
-        ll = QVBoxLayout(lib_box); ll.setSpacing(10)
-        for key in db.LIBRARY_DECKS:
-            row = QHBoxLayout()
-            row.addWidget(QLabel(f"  📦  {key}"))
-            row.addStretch()
-            btn = accent_btn("＋  Installer", ACCENT2)
-            btn.clicked.connect(lambda _, k=key: self._install_lib(k))
-            row.addWidget(btn)
-            ll.addLayout(row)
+        ll = QVBoxLayout(lib_box); ll.setSpacing(14); ll.setContentsMargins(20,24,20,20)
+        
+        info_lib = QLabel("Explorez notre collection de decks thématiques créés spécialement pour l'apprentissage du japonais. (JLPT, Mots courants, Thèmes...)")
+        info_lib.setStyleSheet(f"color:{TEXT_DIM}; font-size:14px;")
+        info_lib.setWordWrap(True)
+        ll.addWidget(info_lib)
+        
+        btn_open_lib = accent_btn("🔍  Ouvrir la Bibliothèque des Decks", ACCENT2)
+        btn_open_lib.setFixedHeight(46)
+        btn_open_lib.clicked.connect(self._open_library_store)
+        ll.addWidget(btn_open_lib, alignment=Qt.AlignmentFlag.AlignLeft)
+        
         root.addWidget(lib_box)
         root.addWidget(h_sep())
 
-        # ── Import CSV / Excel ──
+        # ── Import CSV / Excel (Garde le reste du code tel quel...) ──
         imp_box = QGroupBox("📄  Importer un fichier CSV / Excel")
         il = QVBoxLayout(imp_box); il.setSpacing(10)
-
+        # ... (Tout ton ancien code CSV/Excel et JSON ici, ne le modifie pas) ...
+        
         info = QLabel(
             "Importez un fichier CSV ou Excel (.xlsx).\n"
             "Colonnes reconnues : kana, kanji, romaji, traduction, famille, sens/exemple\n"
@@ -4235,6 +4391,13 @@ class ImportWidget(QWidget):
         jl.addWidget(btn_json, alignment=Qt.AlignmentFlag.AlignLeft)
         root.addWidget(json_box)
         root.addStretch()
+
+    def _open_library_store(self):
+        """Ouvre la fenêtre modale listant tous les decks."""
+        dlg = LibraryStoreDialog(self)
+        dlg.exec()
+        if dlg.installed_count > 0:
+            self.imported.emit()
 
     def refresh_decks(self):
         self.target_cb.clear()
