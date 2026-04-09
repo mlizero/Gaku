@@ -2825,8 +2825,9 @@ class DecksWidget(QWidget):
         hh.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
         hh.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setColumnWidth(0, 32)
+        self.table.setColumnWidth(0, 37) 
         self.table.setColumnWidth(7, 32)
+        self.table.setSortingEnabled(True)
         root.addWidget(self.table)
         self.stack.addWidget(w)
         self._current_deck_id = None
@@ -2946,23 +2947,32 @@ class DecksWidget(QWidget):
         lvl = self.level_cb.itemData(self.level_cb.currentIndex()) if self.level_cb.currentIndex() > 0 else None
         focus = self.focus_chk.isChecked()
         words = db.get_all_words(deck_id=did, famille=fam, search=search, level=lvl, focus_only=focus)
+        
         self.count_lbl.setText(f"{len(words)} mot(s)")
+        
+        # On désactive le tri pendant le remplissage pour éviter les bugs
+        self.table.setSortingEnabled(False)
         self.table.setRowCount(len(words))
-        self._word_ids = []
 
         for r, w in enumerate(words):
             self.table.setRowHeight(r, 42)
-            self._word_ids.append(w["id"])
             lvl_c = LEVEL_COLORS[min(w["niveau_maitrise"], 5)]
 
-            # Checkbox
+            # Checkbox (marges à 0 pour éviter d'être rogné)
             chk_w = QWidget(); chk_l = QHBoxLayout(chk_w)
-            chk_l.setContentsMargins(4,0,4,0)
+            chk_l.setContentsMargins(0,0,0,0)
             chk = QCheckBox(); chk.setStyleSheet("background:transparent;")
             chk_l.addWidget(chk, alignment=Qt.AlignmentFlag.AlignCenter)
             self.table.setCellWidget(r, 0, chk_w)
 
-            for c, key in enumerate(["kana","kanji","romaji","traduction","famille"], 1):
+            # On crée l'item Kana et on cache l'ID du mot dedans pour le retrouver peu importe le tri
+            kana_item = QTableWidgetItem(str(w.get("kana", "") or ""))
+            kana_item.setFlags(kana_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            kana_item.setData(Qt.ItemDataRole.UserRole, w["id"])
+            self.table.setItem(r, 1, kana_item)
+
+            # Reste des colonnes
+            for c, key in enumerate(["kanji","romaji","traduction","famille"], 2):
                 item = QTableWidgetItem(str(w.get(key, "") or ""))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r, c, item)
@@ -3031,6 +3041,9 @@ class DecksWidget(QWidget):
                 al.addWidget(b)
 
             self.table.setCellWidget(r, 8, aw)
+            
+        # On réactive le tri une fois que toutes les cartes sont placées
+        self.table.setSortingEnabled(True)
 
     def _add_card(self):
         dlg = EditWordDialog(parent=self)
@@ -3046,7 +3059,9 @@ class DecksWidget(QWidget):
             if cw:
                 chk = cw.findChild(QCheckBox)
                 if chk and chk.isChecked():
-                    ids.append(self._word_ids[r])
+                    item = self.table.item(r, 1)
+                    if item:
+                        ids.append(item.data(Qt.ItemDataRole.UserRole))
         return ids
 
     def _toggle_all(self, state):
