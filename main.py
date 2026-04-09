@@ -457,15 +457,18 @@ class SideBar(QWidget):
         for i, (icon, label) in enumerate(_NAV_ITEMS):
             btn = QPushButton()
             btn.setObjectName("nav_btn")
-            btn.setFixedHeight(72)
+            # --- MODIF ICI : On permet au bouton de s'étirer verticalement ---
+            btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(label)
             btn.setCheckable(True)
             btn.clicked.connect(lambda _, idx=i: self.select(idx))
 
             il = QVBoxLayout(btn)
-            il.setContentsMargins(0, 8, 0, 8)
+            il.setContentsMargins(0, 4, 0, 4)
             il.setSpacing(2)
+            # --- MODIF ICI : On centre le contenu pour qu'il reste au milieu du bouton ---
+            il.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
             icon_lbl = QLabel(icon)
             icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -479,9 +482,9 @@ class SideBar(QWidget):
 
             self._btns.append(btn)
             lay.addWidget(btn)
-            lay.addSpacing(4)
+            lay.addSpacing(2)
 
-        lay.addStretch()
+        # --- MODIF ICI : On a supprimé le lay.addStretch() qui tassait tout vers le haut ---
 
         # ── Version ──
         ver = QLabel("V3")
@@ -506,7 +509,8 @@ class SideBar(QWidget):
                     }}
                 """)
                 icon_lbl.setStyleSheet(f"font-size:32px; color:{ACCENT}; background:transparent;")
-                txt_lbl.setStyleSheet(f"font-size:11px; font-weight:bold; color:{ACCENT}; background:transparent;")
+                # --- MODIF ICI : Police passée à 13px ---
+                txt_lbl.setStyleSheet(f"font-size:13px; font-weight:bold; color:{ACCENT}; background:transparent;")
             else:
                 btn.setStyleSheet(f"""
                     QPushButton {{
@@ -515,7 +519,8 @@ class SideBar(QWidget):
                     QPushButton:hover {{ background:#252540; }}
                 """)
                 icon_lbl.setStyleSheet(f"font-size:28px; color:{TEXT_DIM}; background:transparent;")
-                txt_lbl.setStyleSheet(f"font-size:11px; color:{TEXT}; font-weight:bold; background:transparent;")
+                # --- MODIF ICI : Police passée à 13px ---
+                txt_lbl.setStyleSheet(f"font-size:13px; color:{TEXT}; font-weight:bold; background:transparent;")
 
         self._current = idx
         self.page_changed.emit(idx)
