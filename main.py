@@ -1831,6 +1831,19 @@ class QuizWidget(QWidget):
 
     def _start(self, cfg: dict, resume_state: dict = None):
         if resume_state == {}: resume_state = None
+
+        # Vérification préalable : au moins un mot disponible
+        if not resume_state:
+            preview = db.get_words_for_session(
+                cfg.get("famille"), cfg["size"], "random",
+                cfg.get("focus_only", False), cfg.get("deck_id")
+            )
+            if not preview:
+                GakuDialog.warn(self, "Aucun mot disponible",
+                    "Aucune carte ne correspond à ces paramètres.\n"
+                    "Vérifiez le deck, la famille ou les filtres sélectionnés.")
+                return  # ← on ne lance rien
+
         if self.session:
             self.stack.removeWidget(self.session); self.session.deleteLater()
         if cfg.get("mode") == "anki":
@@ -3012,6 +3025,9 @@ class DecksWidget(QWidget):
         self._current_deck_id = None
 
     def refresh(self):
+        if self.stack.currentIndex() == 1 and self._current_deck_id is not None:
+            self._refresh_cards()
+
         self.deck_grid.clear()
         self.deck_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
