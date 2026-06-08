@@ -179,7 +179,7 @@ QListWidget::item:hover {{ background:#1a1a30; }}
 BTN_ANS = f"""
     QPushButton {{
         background:{BG2}; color:{TEXT}; border:2px solid #2a2a4a;
-        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:center;
     }}
     QPushButton:hover {{ border-color:{ACCENT2}; background:#161632; }}
     QPushButton:disabled {{ background:{BG2}; color:{TEXT}; }}
@@ -187,13 +187,13 @@ BTN_ANS = f"""
 BTN_ANS_OK = f"""
     QPushButton {{
         background:#0d3320; border:2px solid {GREEN};
-        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left; color:#81c784;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:center; color:#81c784;
     }}
 """
 BTN_ANS_FAIL = f"""
     QPushButton {{
         background:#3a0d0d; border:2px solid {RED};
-        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left; color:#ef9a9a;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:center; color:#ef9a9a;
     }}
 """
 BTN_KANA_UNSEL = f"""
@@ -1664,6 +1664,8 @@ class QuizSessionWidget(QWidget):
             QTimer.singleShot(100, self.write_input.setFocus)
 
         self.feedback.setText(""); self.btn_next.setVisible(False)
+        self._waiting_next = False
+        self.write_input.setReadOnly(False)
 
         # Timer
         use_timer = timer_enabled()
@@ -1998,6 +2000,12 @@ class KanaQuizSession(QWidget):
         self.phase_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.phase_lbl)
 
+        self.feedback = QLabel("")
+        self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.feedback.setStyleSheet("font-size:14px; font-weight:bold;")
+        self.feedback.setFixedHeight(30)
+        root.addWidget(self.feedback)
+
         self.card = card_frame(); self.card.setMinimumHeight(180)
         cl = QVBoxLayout(self.card); cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.q_label = QLabel("")
@@ -2037,12 +2045,6 @@ class KanaQuizSession(QWidget):
         self.btn_validate.clicked.connect(self._answer_write)
         wl.addWidget(self.btn_validate, alignment=Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.write_widget)
-
-        self.feedback = QLabel("")
-        self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.feedback.setStyleSheet("font-size:14px; font-weight:bold;")
-        self.feedback.setFixedHeight(30)
-        root.addWidget(self.feedback)
 
         self.btn_next = QPushButton("Suivant  →")
         self.btn_next.setStyleSheet(f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;")
@@ -2111,11 +2113,12 @@ class KanaQuizSession(QWidget):
             random.shuffle(choices)
             self.correct_idx = choices.index(rom)
             for btn, c in zip(self.ans_btns, choices):
-                btn.setText(c); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+                btn.setText(c); btn.setEnabled(True)
+                btn.setStyleSheet(BTN_ANS + "QPushButton { font-size:32px; }")
         else:
             self.current_kana = kana; self.current_romaji = rom
             self.q_label.setText(rom)
-            self.q_label.setStyleSheet("font-size:44px; font-weight:bold; color:#fff;")
+            self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
             pool = [p for p in self.kana_list if p[0] != kana]
             wrongs = random.sample(pool, min(3, len(pool)))
             choices = [kana] + [w[0] for w in wrongs]
@@ -2128,13 +2131,21 @@ class KanaQuizSession(QWidget):
 
     def _answer_qcm(self, idx):
         ok = (idx == self.correct_idx)
+        ph = self.phases[self.phase_idx]
+        is_kana_choice = (ph == 1)  # Lv2 : romaji → kana (gros texte)
+        font_extra = "QPushButton { font-size:30px; }" if ph == 1 else \
+                     "QPushButton { font-size:32px; }" if ph == 0 else ""
         for i, btn in enumerate(self.ans_btns):
             btn.setEnabled(False)
-            if i == self.correct_idx:     btn.setStyleSheet(BTN_ANS_OK)
-            elif i == idx and not ok:     btn.setStyleSheet(BTN_ANS_FAIL)
+            if i == self.correct_idx:       btn.setStyleSheet(BTN_ANS_OK + font_extra)
+            elif i == idx and not ok:       btn.setStyleSheet(BTN_ANS_FAIL + font_extra)
+            else:                           btn.setStyleSheet(BTN_ANS + font_extra)
         self._process(ok)
 
     def _answer_write(self):
+        if getattr(self, '_waiting_next', False):
+            self._next()
+            return
         typed = self.write_input.text().strip()
         if not typed: return
         self.write_input.setEnabled(False); self.btn_validate.setEnabled(False)
@@ -2145,20 +2156,23 @@ class KanaQuizSession(QWidget):
 
     def _process(self, ok):
         self.total += 1
+        ph = self.phases[self.phase_idx]
+        is_write = ph in (2, 3)
+
         if ok:
             self.correct += 1; self.ph_correct += 1
             if sfx_enabled(): play_sfx("correct", sfx_vol())
-            self.feedback.setText(f"✅  Correct !  {self.current_kana} = {self.current_romaji}")
-            self.feedback.setStyleSheet(f"font-size:14px; color:{GREEN};")
+            self.feedback.setText(f"✅  {self.current_kana} = {self.current_romaji}")
+            self.feedback.setStyleSheet(f"font-size:13px; color:{GREEN}; font-weight:bold;")
         else:
             if sfx_enabled(): play_sfx("wrong", sfx_vol())
-            self.feedback.setText(f"❌  {self.current_kana} = {self.current_romaji}")
-            self.feedback.setStyleSheet(f"font-size:14px; color:{RED};")
+            self.feedback.setText(f"❌  Réponse : {self.current_romaji}")
+            self.feedback.setStyleSheet(f"font-size:13px; color:{RED}; font-weight:bold;")
 
         # Flash carte
         color = GREEN if ok else RED
         bg    = "#071f10" if ok else "#1f0707"
-        style_on = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
+        style_on  = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
         style_off = ""
         delay = 500
         QTimer.singleShot(delay,       lambda: self.card.setStyleSheet(style_on))
@@ -2167,17 +2181,46 @@ class KanaQuizSession(QWidget):
         QTimer.singleShot(delay + 450, lambda: self.card.setStyleSheet(style_off))
 
         self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
-        self.btn_next.setVisible(True)
+
+        if is_write:
+            # Auto-avance : Entrée ou délai automatique
+            self._waiting_next = True
+            delay_ms = 700 if ok else 1400
+            self._auto_timer = QTimer(self)
+            self._auto_timer.setSingleShot(True)
+            self._auto_timer.timeout.connect(self._auto_next)
+            self._auto_timer.start(delay_ms)
+            # Remettre le focus sur l'input pour que Entrée fonctionne
+            self.write_input.setEnabled(True)
+            self.write_input.setReadOnly(True)
+            QTimer.singleShot(50, self.write_input.setFocus)
+            self.btn_next.setVisible(False)
+        else:
+            self.btn_next.setVisible(False)
+            delay_ms = 600 if ok else 1200
+            self._auto_timer = QTimer(self)
+            self._auto_timer.setSingleShot(True)
+            self._auto_timer.timeout.connect(self._auto_next)
+            self._auto_timer.start(delay_ms)
 
         if auto_tts():
-            expected_idx = self.q_idx 
-            delay = 1000 if ok else 1200
-            QTimer.singleShot(delay, lambda c=expected_idx: self._play_tts_safe(c))
+            expected_idx = self.q_idx
+            tts_delay = 800 if ok else 1200
+            QTimer.singleShot(tts_delay, lambda c=expected_idx: self._play_tts_safe(c))
+
+    def _auto_next(self):
+        self._next()
 
     def _next(self):
+        self._waiting_next = False
+        if hasattr(self, '_auto_timer') and self._auto_timer.isActive():
+            self._auto_timer.stop()
         self.q_idx += 1
         self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+        self.write_input.setReadOnly(False)
         self._show_q()
+
+    
 
     def _show_results(self):
         pct = round(self.correct / self.total * 100) if self.total else 0
