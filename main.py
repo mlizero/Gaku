@@ -2742,6 +2742,104 @@ class FannedDeckWidget(QWidget):
 
         p.end()
 
+class SetLevelDialog(QDialog):
+    """Dialogue pour modifier manuellement le niveau de maîtrise d'un mot."""
+    def __init__(self, word_id: int, current_level: int, parent=None):
+        super().__init__(parent)
+        self.word_id = word_id
+        self.current_level = current_level
+        self.setWindowTitle("Niveau de maîtrise")
+        self.setModal(True)
+        self.setMinimumWidth(380)
+        self.setStyleSheet(f"QDialog {{ background:{BG2}; border:1px solid #252540; border-radius:16px; }}")
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(16)
+        lay.setContentsMargins(28, 24, 28, 24)
+
+        # Titre
+        title = QLabel("✏️  Modifier le niveau de maîtrise")
+        title.setStyleSheet(f"font-size:16px; font-weight:bold; color:{ACCENT};")
+        lay.addWidget(title)
+
+        # Niveau actuel
+        self._level = current_level
+        self._lbl = QLabel()
+        self._lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl.setStyleSheet("font-size:15px;")
+        lay.addWidget(self._lbl)
+
+        # Boutons +/- et affichage niveau
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(12)
+
+        self._minus_btn = QPushButton("▼")
+        self._minus_btn.setFixedSize(44, 44)
+        self._minus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._minus_btn.setStyleSheet(f"background:{RED}33; color:{RED}; font-size:18px; border-radius:8px; font-weight:bold;")
+        self._minus_btn.clicked.connect(self._decrement)
+        ctrl_row.addWidget(self._minus_btn)
+
+        self._level_box = QLabel()
+        self._level_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._level_box.setFixedSize(120, 44)
+        self._level_box.setStyleSheet(f"font-size:22px; font-weight:bold; border-radius:8px; border:1px solid #252540;")
+        ctrl_row.addWidget(self._level_box)
+
+        self._plus_btn = QPushButton("▲")
+        self._plus_btn.setFixedSize(44, 44)
+        self._plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._plus_btn.setStyleSheet(f"background:{GREEN}33; color:{GREEN}; font-size:18px; border-radius:8px; font-weight:bold;")
+        self._plus_btn.clicked.connect(self._increment)
+        ctrl_row.addWidget(self._plus_btn)
+
+        lay.addLayout(ctrl_row)
+
+        # Boutons OK / Annuler
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel = QPushButton("  Annuler  ")
+        cancel.setStyleSheet(f"background:{BG3}; padding:10px 24px; border-radius:8px;")
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel.clicked.connect(self.reject)
+        btn_row.addWidget(cancel)
+        ok = accent_btn("  Appliquer  ", ACCENT2)
+        ok.clicked.connect(self._apply)
+        btn_row.addWidget(ok)
+        lay.addLayout(btn_row)
+
+        self._refresh_display()
+
+    def _refresh_display(self):
+        color = LEVEL_COLORS[self._level]
+        name  = db.LEVEL_NAMES[self._level]
+        self._lbl.setText(f"Niveau actuel : <b style='color:{LEVEL_COLORS[self.current_level]}'>{db.LEVEL_NAMES[self.current_level]}</b>")
+        self._level_box.setText(f"{self._level}")
+        self._level_box.setStyleSheet(
+            f"font-size:22px; font-weight:bold; border-radius:8px; "
+            f"border:2px solid {color}; color:{color}; background:{color}22;"
+        )
+        self._minus_btn.setEnabled(self._level > 0)
+        self._plus_btn.setEnabled(self._level < 5)
+
+    def _increment(self):
+        if self._level < 5:
+            self._level += 1
+            self._refresh_display()
+
+    def _decrement(self):
+        if self._level > 0:
+            self._level -= 1
+            self._refresh_display()
+
+    def _set_level(self, lvl: int):
+        self._level = lvl
+        self._refresh_display()
+
+    def _apply(self):
+        db.set_word_level(self.word_id, self._level)
+        self.accept()
+
 class DecksWidget(QWidget):
     """Onglet Decks — vue grille de decks + vue liste de cartes."""
     def __init__(self, parent=None):
@@ -3041,6 +3139,13 @@ class DecksWidget(QWidget):
                 def f(): db.set_word_level(wid,0); self._refresh_cards()
                 return f
 
+            def mk_set_level(wid, cur_lvl):
+                def f():
+                    dlg = SetLevelDialog(wid, cur_lvl, self)
+                    if dlg.exec() == QDialog.DialogCode.Accepted:
+                        self._refresh_cards()
+                return f
+
             def mk_delete(wid):
                 def f():
                     if GakuDialog.ask(self, "Supprimer ?", "Supprimer définitivement cette carte ?"):
@@ -3061,6 +3166,7 @@ class DecksWidget(QWidget):
                 ("✎", "Modifier la carte", mk_edit(w["id"]), BG4),
                 ("⭐", "Toggle Focus", mk_focus(w["id"]), "#2a2a4a"),
                 ("↩", "Réinitialiser niveau", mk_reset(w["id"]), RED+"33"),
+                ("⚡", "Modifier le niveau de maîtrise", mk_set_level(w["id"], w["niveau_maitrise"]), ORANGE+"33"),
                 ("🔊", "Écouter", mk_tts(w["id"]), BG3),
                 ("✕", "Supprimer", mk_delete(w["id"]), "#3a0d0d"),
             ]:
