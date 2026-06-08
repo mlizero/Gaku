@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QTabWidget, QProgressBar, QFileDialog, QMessageBox, QStackedWidget,
     QFrame, QScrollArea, QHeaderView, QSizePolicy, QAbstractItemView,
     QDialog, QDialogButtonBox, QSlider, QGroupBox, QGraphicsOpacityEffect,
-    QListWidget, QListWidgetItem,
+    QListWidget, QListWidgetItem, QToolTip, 
 )
 
 import database as db
@@ -3959,16 +3959,50 @@ class GrammarWidget(QWidget):
 class ActivityHeatmap(QWidget):
     """Heatmap d'activité façon GitHub."""
     def __init__(self, parent=None):
-        super().__init__(parent); self.activity = {}; self.setMinimumHeight(160)
+        super().__init__(parent)
+        self.activity = {}
+        self.setMinimumHeight(160)
+        self.setMouseTracking(True)
+
     def set_data(self, activity):
         self.activity = activity; self.update()
+
+    def _cell_params(self):
+        """Retourne les paramètres de grille (réutilisés dans paint et mouse)."""
+        cell = 14; pad = 4; left_margin = 35; top_margin = 25
+        cols = min(52, (self.width() - left_margin - 10) // (cell + pad))
+        today = datetime.now().date()
+        start = today - timedelta(days=today.weekday() + (cols - 1) * 7)
+        return cell, pad, left_margin, top_margin, cols, today, start
+
+    def mouseMoveEvent(self, event):
+        cell, pad, left_margin, top_margin, cols, today, start = self._cell_params()
+        mx, my = event.position().x(), event.position().y()
+        rows = 7
+        for c in range(cols):
+            for r in range(rows):
+                x = left_margin + c * (cell + pad)
+                y = top_margin + r * (cell + pad)
+                if x <= mx <= x + cell and y <= my <= y + cell:
+                    date = start + timedelta(days=c * 7 + r)
+                    if date > today:
+                        QToolTip.hideText()
+                        return
+                    val = self.activity.get(date.strftime("%Y-%m-%d"), 0)
+                    date_str = date.strftime("%d/%m/%y")
+                    tip = f"{date_str}  —  {val} mot révisé{'s' if val > 1 else ''}" if val else f"{date_str}  —  Aucune activité"
+                    QToolTip.showText(event.globalPosition().toPoint(), tip, self)
+                    return
+        QToolTip.hideText()
+
+    def leaveEvent(self, event):
+        QToolTip.hideText()
+
     def paintEvent(self, event):
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        cell = 14; pad = 4; left_margin = 35; top_margin = 25
-        cols = min(52, (w - left_margin - 10) // (cell + pad)); rows = 7
-        today = datetime.now().date()
-        start = today - timedelta(days=today.weekday() + (cols-1)*7)
+        cell, pad, left_margin, top_margin, cols, today, start = self._cell_params()
+        rows = 7
         max_v = max(self.activity.values(), default=1)
         p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         days_abbr = {0:"Lun",1:"Mar",2:"Mer",3:"Jeu",4:"Ven",5:"Sam",6:"Dim"}
