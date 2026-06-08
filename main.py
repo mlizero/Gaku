@@ -2707,10 +2707,11 @@ from PyQt6.QtCore import QVariantAnimation, pyqtProperty
 
 class FannedDeckWidget(QWidget):
     """Dessine un effet de cartes empilées s'ouvrant en éventail au survol."""
-    def __init__(self, is_library=False, card_count=0, parent=None):
+    def __init__(self, is_library=False, is_favorite=False, card_count=0, parent=None):
         super().__init__(parent)
         self.setFixedSize(320, 270)
         self.is_library = is_library
+        self.is_favorite = is_favorite
         self.card_count = card_count
         
         # --- NOUVEAU : Paramètres d'animation ---
@@ -2773,11 +2774,16 @@ class FannedDeckWidget(QWidget):
             p.drawRoundedRect(cx, cy, card_w, card_h, 12, 12)
             p.restore()
 
-        border_front = ACCENT2 if self.is_library else "#5c5c7a"
+        if self.is_favorite:
+            border_front = "#f5d76e"   # jaune pastel favori
+        elif self.is_library:
+            border_front = ACCENT2
+        else:
+            border_front = "#5c5c7a"
         
         # On dessine avec les angles actuellement animés
         for i, angle in enumerate(current_angles):
-            if i == len(current_angles) - 1: # La dernière carte de la liste est toujours celle de face (0)
+            if i == len(current_angles) - 1:
                 draw_card(angle, BG2, border_front)
             else:
                 bg = "#15152a" if i % 2 == 0 else "#1a1a30"
@@ -3026,19 +3032,41 @@ class DecksWidget(QWidget):
             self.deck_grid.addWidget(empty_container)
         else:
             for d in decks:
-                is_lib = bool(d.get("is_library"))
-                fan_card = FannedDeckWidget(is_library=is_lib, card_count=d['card_count'])
+                is_lib  = bool(d.get("is_library"))
+                is_fav  = bool(d.get("is_favorite"))
+                fan_card = FannedDeckWidget(is_library=is_lib, is_favorite=is_fav, card_count=d['card_count'])
 
                 content = QWidget(fan_card)
-                # --- NOUVELLES COORDONNÉES ET TAILLE (X=55, Y=35, W=210, H=190) ---
-                content.setGeometry(55, 35, 210, 190) 
+                content.setGeometry(55, 35, 210, 190)
                 cl = QVBoxLayout(content)
                 cl.setSpacing(6)
                 cl.setContentsMargins(16, 16, 16, 16)
 
+                # ── Ligne titre + étoile favori ──
+                title_row = QHBoxLayout()
+                title_row.setSpacing(4)
+
+                # ── Titre ──
                 name = QLabel(d["name"])
                 name.setStyleSheet("font-size:18px; font-weight:bold; color:#fff;")
                 name.setWordWrap(True)
+
+                # ── Étoile favori positionnée en absolu en haut à droite ──
+                btn_fav = QPushButton("★" if is_fav else "☆", fan_card)
+                btn_fav.setFixedSize(24, 24)
+                btn_fav.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_fav.setToolTip("Retirer des favoris" if is_fav else "Ajouter aux favoris")
+                btn_fav.setStyleSheet(
+                    f"background:transparent; color:#f5d76e; "
+                    f"font-size:16px; border:none; padding:0;"
+                )
+                btn_fav.move(55 + 210 - 24 - 8, 35 + 8)  # 55=offset X de content, 35=offset Y
+                btn_fav.raise_()
+                btn_fav.clicked.connect(lambda _, did=d["id"]: (db.toggle_favorite_deck(did), self.refresh()))
+
+                cl.addWidget(name)
+
+                
 
                 count = QLabel(f"📄 {d['card_count']} cartes")
                 count.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
@@ -3047,7 +3075,7 @@ class DecksWidget(QWidget):
                 if lib_badge:
                     lib_badge.setStyleSheet(f"font-size:12px; color:{ACCENT2}; font-weight:bold;")
 
-                cl.addWidget(name)
+                cl.addLayout(title_row)   # ← title_row au lieu de addWidget(name)
                 cl.addWidget(count)
                 if lib_badge: cl.addWidget(lib_badge)
                 cl.addStretch()

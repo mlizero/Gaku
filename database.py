@@ -59,6 +59,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS decks (
             id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL,
             name TEXT NOT NULL, description TEXT DEFAULT '', is_library INTEGER DEFAULT 0,
+            is_favorite INTEGER DEFAULT 0,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY(profile_id) REFERENCES profiles(id) ON DELETE CASCADE
         );
@@ -104,6 +105,9 @@ def init_db():
                 try: conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT DEFAULT {default}")
                 except: pass
         cols_a = {r[1] for r in conn.execute("PRAGMA table_info(activity_log)").fetchall()}
+        cols_d = {r[1] for r in conn.execute("PRAGMA table_info(decks)").fetchall()}
+        if "is_favorite" not in cols_d:
+            conn.execute("ALTER TABLE decks ADD COLUMN is_favorite INTEGER DEFAULT 0")
         if "profile_id" not in cols_a:
             try: conn.execute("ALTER TABLE activity_log ADD COLUMN profile_id INTEGER DEFAULT NULL")
             except: pass
@@ -129,19 +133,27 @@ def get_decks(profile_id=None):
     if not pid: return []
     with get_connection() as c:
         return [dict(r) for r in c.execute(
-            "SELECT d.*, COUNT(w.id) as card_count FROM decks d LEFT JOIN words w ON w.deck_id=d.id WHERE d.profile_id=? GROUP BY d.id ORDER BY d.name", (pid,)
+            "SELECT d.*, COUNT(w.id) as card_count FROM decks d LEFT JOIN words w ON w.deck_id=d.id WHERE d.profile_id=? GROUP BY d.id ORDER BY d.is_favorite DESC, d.name ASC", (pid,)
         ).fetchall()]
+    
 def create_deck(name, description="", profile_id=None, is_library=0):
     pid = profile_id or _active_profile_id
     with get_connection() as c: return c.execute("INSERT INTO decks(profile_id,name,description,is_library) VALUES(?,?,?,?)", (pid, name.strip(), description.strip(), is_library)).lastrowid
+
 def delete_deck(deck_id):
     with get_connection() as c: c.execute("DELETE FROM decks WHERE id=?", (deck_id,))
+
 def rename_deck(deck_id, new_name):
     with get_connection() as c: c.execute("UPDATE decks SET name=? WHERE id=?", (new_name.strip(), deck_id))
+
 def get_deck_by_id(deck_id):
     with get_connection() as c:
         r = c.execute("SELECT * FROM decks WHERE id=?", (deck_id,)).fetchone()
         return dict(r) if r else None
+    
+def toggle_favorite_deck(deck_id):
+    with get_connection() as c:
+        c.execute("UPDATE decks SET is_favorite=1-is_favorite WHERE id=?", (deck_id,))
 
 # ═══ Export/Import Deck ════════════════════════════════════
 def export_deck_to_csv(deck_id, filepath):
