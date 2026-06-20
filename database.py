@@ -225,6 +225,22 @@ def transfer_words(word_ids, target_deck_id, copy=False):
             ph=",".join("?"*len(word_ids)); c.execute(f"UPDATE words SET deck_id=? WHERE id IN ({ph})",[target_deck_id]+list(word_ids))
 def toggle_focus(word_id):
     with get_connection() as c: c.execute("UPDATE words SET focus=1-focus WHERE id=?",(word_id,))
+def toggle_focus_bulk(word_ids):
+    """Bascule le focus individuellement pour chaque mot sélectionné."""
+    if not word_ids: return
+    with get_connection() as c:
+        ph = ",".join("?"*len(word_ids))
+        c.execute(f"UPDATE words SET focus=1-focus WHERE id IN ({ph})", list(word_ids))
+
+def set_word_level_bulk(word_ids, new_level: int):
+    """Applique un niveau de maîtrise précis à une liste de mots."""
+    if not word_ids: return
+    new_level = max(0, min(new_level, MAX_LEVEL))
+    next_rev = (datetime.now()+timedelta(days=SRS_INTERVALS[new_level])).isoformat()
+    with get_connection() as c:
+        ph = ",".join("?"*len(word_ids))
+        c.execute(f"UPDATE words SET niveau_maitrise=?, date_prochaine_revision=? WHERE id IN ({ph})",
+                   [new_level, next_rev]+list(word_ids))
 def get_familles(deck_id=None):
     with get_connection() as c:
         if deck_id: rows=c.execute("SELECT DISTINCT famille FROM words WHERE deck_id=? AND famille!='' ORDER BY famille",(deck_id,)).fetchall()

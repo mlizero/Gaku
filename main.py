@@ -2989,14 +2989,27 @@ class DecksWidget(QWidget):
         self.sel_all_chk = QCheckBox("Tout sélectionner")
         self.sel_all_chk.stateChanged.connect(self._toggle_all)
         mass_bar.addWidget(self.sel_all_chk)
+
         btn_del_sel = accent_btn("🗑  Supprimer sélection", RED)
         btn_del_sel.setStyleSheet(f"QPushButton {{ background:{RED}33; color:{RED}; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid {RED}; border-radius:7px; }} QPushButton:hover {{ background:{RED}; color:#fff; }}")
         btn_del_sel.clicked.connect(self._delete_selected)
         mass_bar.addWidget(btn_del_sel)
+
         btn_move = accent_btn("📦→ Transférer", ACCENT2)
         btn_move.setStyleSheet(f"QPushButton {{ background:{ACCENT2}33; color:{ACCENT2}; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid {ACCENT2}; border-radius:7px; }} QPushButton:hover {{ background:{ACCENT2}; color:#fff; }}")
         btn_move.clicked.connect(self._transfer_selected)
         mass_bar.addWidget(btn_move)
+
+        btn_focus = accent_btn("⭐ Focus", "#ffd700")
+        btn_focus.setStyleSheet(f"QPushButton {{ color:#ffd700; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid #ffd700; border-radius:7px; }} QPushButton:hover {{ background:#ffd700; color:#1a1a2e; }}")
+        btn_focus.clicked.connect(self._toggle_focus_selected)
+        mass_bar.addWidget(btn_focus)
+
+        btn_lvl = accent_btn("⚡ Maitrise", ORANGE)
+        btn_lvl.setStyleSheet(f"QPushButton {{ color:{ORANGE}; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid {ORANGE}; border-radius:7px; }} QPushButton:hover {{ background:{ORANGE}; color:#fff; }}")
+        btn_lvl.clicked.connect(self._set_level_selected)
+        mass_bar.addWidget(btn_lvl)
+
         mass_bar.addStretch()
         root.addLayout(mass_bar)
 
@@ -3021,6 +3034,7 @@ class DecksWidget(QWidget):
         self.table.setColumnWidth(7, 32)
         self.table.setSortingEnabled(True)
         root.addWidget(self.table)
+        self.table.cellDoubleClicked.connect(self._on_row_double_click)
         self.stack.addWidget(w)
         self._current_deck_id = None
 
@@ -3250,7 +3264,6 @@ class DecksWidget(QWidget):
                 return f
 
             for label, tooltip, func, col in [
-                ("✎", "Modifier la carte", mk_edit(w["id"]), BG4),
                 ("⭐", "Toggle Focus", mk_focus(w["id"]), "#2a2a4a"),
                 ("↩", "Réinitialiser niveau", mk_reset(w["id"]), RED+"33"),
                 ("⚡", "Modifier le niveau de maîtrise", mk_set_level(w["id"], w["niveau_maitrise"]), ORANGE+"33"),
@@ -3269,6 +3282,20 @@ class DecksWidget(QWidget):
             
         # On réactive le tri une fois que toutes les cartes sont placées
         self.table.setSortingEnabled(True)
+    
+    def _on_row_double_click(self, row, col):
+        if col in (0, 7, 8):  # checkbox, focus, actions : pas d'édition
+            return
+        item = self.table.item(row, 1)
+        if not item: return
+        wid = item.data(Qt.ItemDataRole.UserRole)
+        if wid is None: return
+        word_data = db.get_word_by_id(wid)
+        dlg = EditWordDialog(word_data, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            v = dlg.values()
+            db.update_word(wid, v["kana"], v["traduction"], v["kanji"], v["romaji"], v["famille"], v["sens_exemple"])
+            self._refresh_cards()
 
     def _add_card(self):
         dlg = EditWordDialog(parent=self)
@@ -3326,6 +3353,67 @@ class DecksWidget(QWidget):
         ll.addLayout(br)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             db.transfer_words(ids, cb.currentData(), copy_chk.isChecked())
+            self._refresh_cards()
+    
+    def _toggle_focus_selected(self):
+        ids = self._get_selected_ids()
+        if not ids: return
+        db.toggle_focus_bulk(ids)
+        self._refresh_cards()
+
+    def _set_level_selected(self):
+        ids = self._get_selected_ids()
+        if not ids: return
+
+        dlg = QDialog(self); dlg.setWindowTitle("Modifier le niveau en masse")
+        dlg.setModal(True); dlg.setMinimumWidth(400)
+        dlg.setStyleSheet(f"QDialog {{ background:{BG2}; border:1px solid #252540; border-radius:16px; }}")
+
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(16); lay.setContentsMargins(28, 24, 28, 24)
+
+        title = QLabel(f"⚡ Modifier le niveau de {len(ids)} carte(s)")
+        title.setStyleSheet(f"font-size:16px; font-weight:bold; color:{ACCENT};")
+        lay.addWidget(title)
+
+        info = QLabel("Choisis le niveau à appliquer à toute la sélection :")
+        info.setStyleSheet(f"font-size:13px; color:{TEXT_DIM};")
+        lay.addWidget(info)
+
+        row = QHBoxLayout(); row.setSpacing(6)
+        chosen = {"level": None}
+        btns = []
+        for lvl in range(6):
+            color = LEVEL_COLORS[lvl]
+            b = QPushButton(str(lvl))
+            b.setFixedSize(48, 40)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(db.LEVEL_NAMES[lvl])
+            b.setStyleSheet(f"background:{color}33; color:{color}; font-size:14px; font-weight:bold; border-radius:8px; border:1px solid {color}55;")
+            def make_pick(l=lvl, btn=b):
+                def f():
+                    chosen["level"] = l
+                    for other in btns:
+                        c = LEVEL_COLORS[int(other.text())]
+                        other.setStyleSheet(f"background:{c}33; color:{c}; font-size:14px; font-weight:bold; border-radius:8px; border:1px solid {c}55;")
+                    btn.setStyleSheet(f"background:{color}; color:#fff; font-size:14px; font-weight:bold; border-radius:8px; border:2px solid #fff;")
+                return f
+            b.clicked.connect(make_pick())
+            row.addWidget(b); btns.append(b)
+        lay.addLayout(row)
+
+        br = QHBoxLayout(); br.addStretch()
+        cancel = QPushButton("  Annuler  ")
+        cancel.setStyleSheet(f"background:{BG3}; padding:10px 24px; border-radius:8px;")
+        cancel.clicked.connect(dlg.reject)
+        br.addWidget(cancel)
+        ok = accent_btn("  Appliquer  ", ACCENT2)
+        ok.clicked.connect(dlg.accept)
+        br.addWidget(ok)
+        lay.addLayout(br)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted and chosen["level"] is not None:
+            db.set_word_level_bulk(ids, chosen["level"])
             self._refresh_cards()
 
     def _export_deck(self):
