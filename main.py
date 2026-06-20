@@ -3227,9 +3227,19 @@ class DecksWidget(QWidget):
             self.table.setCellWidget(r, 0, chk_w)
 
             # On crée l'item Kana et on cache l'ID du mot dedans pour le retrouver peu importe le tri
-            kana_item = QTableWidgetItem(str(w.get("kana", "") or ""))
+            kana_text = str(w.get("kana", "") or "")
+            try:
+                date_ajout = datetime.fromisoformat(w.get("date_ajout", ""))
+                is_recent = (datetime.now() - date_ajout) < timedelta(hours=48)
+            except (ValueError, TypeError):
+                is_recent = False
+            if is_recent:
+                kana_text = f"🆕 {kana_text}"
+            kana_item = QTableWidgetItem(kana_text)
             kana_item.setFlags(kana_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             kana_item.setData(Qt.ItemDataRole.UserRole, w["id"])
+            if is_recent:
+                kana_item.setToolTip("Ajouté récemment")
             self.table.setItem(r, 1, kana_item)
 
             # Reste des colonnes
