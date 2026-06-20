@@ -2954,6 +2954,11 @@ class DecksWidget(QWidget):
         t.setObjectName("title")
         tr.addWidget(t)
         tr.addStretch()
+        self.deck_search = QLineEdit()
+        self.deck_search.setPlaceholderText("🔍  Rechercher un deck…")
+        self.deck_search.setMinimumWidth(220)
+        self.deck_search.textChanged.connect(self.refresh)
+        tr.addWidget(self.deck_search)
         btn_new = accent_btn("＋  Nouveau deck", ACCENT2)
         btn_new.clicked.connect(self._new_deck)
         tr.addWidget(btn_new)
@@ -3076,6 +3081,9 @@ class DecksWidget(QWidget):
         self.deck_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         decks = db.get_decks()
+        query = self.deck_search.text().strip().lower()
+        if query:
+            decks = [d for d in decks if query in d["name"].lower()]
         if not decks:
             empty_container = QWidget()
             main_v_lay = QVBoxLayout(empty_container)
