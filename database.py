@@ -396,6 +396,32 @@ def get_activity_log(days: int = 56) -> dict[str, int]:
         else:
             rows = conn.execute("SELECT date, total_count FROM activity_log WHERE date >= ? ORDER BY date", (since,)).fetchall()
         return {r["date"]: r["total_count"] for r in rows}
+
+def get_current_streak() -> int:
+    """Calcule le nombre de jours consécutifs d'activité (jusqu'à aujourd'hui ou hier)."""
+    pid = _active_profile_id
+    with get_connection() as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(activity_log)").fetchall()]
+        if "profile_id" in cols and pid:
+            rows = conn.execute("SELECT date FROM activity_log WHERE profile_id=? ORDER BY date DESC", (pid,)).fetchall()
+        else:
+            rows = conn.execute("SELECT date FROM activity_log ORDER BY date DESC").fetchall()
+
+    dates = {datetime.strptime(r["date"], "%Y-%m-%d").date() for r in rows}
+    if not dates:
+        return 0
+
+    today = datetime.now().date()
+    # Le streak compte si l'utilisateur a joué aujourd'hui OU hier (pour ne pas casser le streak avant minuit)
+    cursor = today if today in dates else (today - timedelta(days=1))
+    if cursor not in dates:
+        return 0
+
+    streak = 0
+    while cursor in dates:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
     
 def get_stats(deck_id=None) -> dict:
     import sys

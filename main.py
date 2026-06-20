@@ -4397,6 +4397,7 @@ class StatsWidget(QWidget):
         # ═════ ONGLET 1 : VUE D'ENSEMBLE ═════
         mastered = sum(c for l,c in stats["by_level"] if l==5)
         new_w    = sum(c for l,c in stats["by_level"] if l==0)
+        streak = db.get_current_streak()
         kpi_row  = QHBoxLayout()
         for val, label, color in [
             (total,    "Total",      ACCENT),
@@ -4404,6 +4405,7 @@ class StatsWidget(QWidget):
             (mastered, "Maîtrisés", GREEN),
             (focus_c,  "⭐ Focus",  GOLD),
             (new_w,    "Nouveaux",  ACCENT2),
+            (f"🔥 {streak}", "Jours d'affilée", "#ff9800"),
         ]:
             c = card_frame(); cl = QVBoxLayout(c); cl.setSpacing(2)
             v_l = QLabel(str(val)); v_l.setStyleSheet(f"font-size:32px; font-weight:bold; color:{color};")
