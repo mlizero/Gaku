@@ -3249,6 +3249,7 @@ class DecksWidget(QWidget):
     def _del_deck(self, did, name):
         if GakuDialog.ask(self, "Supprimer ?", f"Supprimer le deck «{name}» et toutes ses cartes ?"):
             db.delete_deck(did); self.refresh()
+            Toast.show_toast(self, f"✓ Deck « {name} » supprimé", RED)
 
     def _open_deck(self, did, name):
         self._current_deck_id = did
@@ -3349,6 +3350,7 @@ class DecksWidget(QWidget):
                 def f():
                     if GakuDialog.ask(self, "Supprimer ?", "Supprimer définitivement cette carte ?"):
                         db.delete_word(wid); self._refresh_cards()
+                        Toast.show_toast(self, "✓ Mot supprimé du deck", RED)
                 return f
 
             def mk_tts(wid):
@@ -3430,7 +3432,9 @@ class DecksWidget(QWidget):
         ids = self._get_selected_ids()
         if not ids: return
         if GakuDialog.ask(self, "Supprimer", f"Supprimer {len(ids)} carte(s) sélectionnée(s) ?"):
+            n = len(ids)
             db.delete_words(ids); self._refresh_cards()
+            Toast.show_toast(self, f"✓ {n} mot{'s' if n > 1 else ''} supprimé{'s' if n > 1 else ''} du deck", RED)
 
     def _transfer_selected(self):
         ids = self._get_selected_ids()
@@ -3457,6 +3461,7 @@ class DecksWidget(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             target_id = cb.currentData()
             is_copy = copy_chk.isChecked()
+            target_name = cb.currentText()
 
             # Vérification des doublons dans le deck cible
             all_matches = []
@@ -3475,14 +3480,17 @@ class DecksWidget(QWidget):
                 extra = f"\n… et {len(all_matches)-5} autre(s)" if len(all_matches) > 5 else ""
                 proceed = GakuDialog.ask(
                     self, "Mots similaires détectés",
-                    f"{len(all_matches)} mot(s) à transférer ressemblent à un/des mots déjà présents dans le deck cible :\n\n"
+                    f"{len(all_matches)} mot(s) à transférer ressemblent à des mots déjà présents dans le deck cible :\n\n"
                     f"{preview}{extra}\n\nVoulez-vous vraiment continuer ?"
                 )
                 if not proceed:
                     return
 
+            n = len(ids)
             db.transfer_words(ids, target_id, is_copy)
             self._refresh_cards()
+            action = "copié" if is_copy else "transféré"
+            Toast.show_toast(self, f"✓ {n} mot{'s' if n > 1 else ''} {action}{'s' if n > 1 else ''} dans « {target_name} »", GREEN)
     
     def _toggle_focus_selected(self):
         ids = self._get_selected_ids()
