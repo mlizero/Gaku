@@ -9,6 +9,7 @@ from PyQt6.QtGui import QShortcut, QKeySequence
 from pathlib import Path
 from datetime import datetime, timedelta
 from urllib import request as urllib_request
+from PyQt6.QtCore import QPropertyAnimation
 
 from PyQt6.QtCore  import (Qt, QThread, pyqtSignal, QTimer,
                             QPropertyAnimation, QEasingCurve, QSettings,
@@ -360,7 +361,56 @@ class GakuDialog(QDialog):
     def ask(parent, title, msg) -> bool:
         d = GakuDialog(title, msg, "yesno", parent, "❓"); d.exec(); return d._result
     
-    
+class Toast(QWidget):
+    """Petite notification flottante auto-disparaissante."""
+    def __init__(self, text, parent, color=None, duration=2200):
+        super().__init__(parent)
+        color = color or GREEN
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 12, 18, 12)
+        lbl = QLabel(text)
+        lbl.setStyleSheet(f"color:#fff; font-size:13px; font-weight:bold;")
+        lay.addWidget(lbl)
+        self.setStyleSheet(f"background:{color}; border-radius:10px;")
+
+        self.adjustSize()
+        self._position(parent)
+        self.show()
+
+        self._opacity = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._opacity)
+        self._anim = QPropertyAnimation(self._opacity, b"opacity")
+        self._anim.setDuration(400)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.start()
+
+        QTimer.singleShot(duration, self._fade_out)
+
+    def _position(self, parent):
+        if parent:
+            top_level = parent.window()
+            x = top_level.x() + top_level.width() - self.width() - 30
+            y = top_level.y() + top_level.height() - self.height() - 50
+            self.move(x, y)
+
+    def _fade_out(self):
+        anim = QPropertyAnimation(self._opacity, b"opacity")
+        anim.setDuration(400)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.finished.connect(self.close)
+        anim.start()
+        self._anim2 = anim  # garder une référence pour éviter le garbage collect
+
+    @staticmethod
+    def show_toast(parent, text, color=None):
+        Toast(text, parent, color)
+
 def confirm_if_similar(parent, deck_id, kana="", kanji="", romaji="", traduction="", exclude_id=None):
     """
     Vérifie les doublons potentiels dans le deck cible.
@@ -3355,6 +3405,7 @@ class DecksWidget(QWidget):
                 return
             db.add_word(v["kana"],v["traduction"],v["kanji"],v["romaji"],v["famille"],v["sens_exemple"], self._current_deck_id)
             self._refresh_cards()
+            Toast.show_toast(self, f"✓ Mot ajouté ✓")
 
     def _get_selected_ids(self):
         ids = []
