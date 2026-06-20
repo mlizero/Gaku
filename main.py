@@ -5,6 +5,7 @@ V3 Features: Profiles, Decks, Anki mode, Numbers, Grammar, Custom dialogs, Libra
 All V2 features fully preserved.
 """
 import os, sys, io, struct, math, json, random
+from PyQt6.QtGui import QShortcut, QKeySequence
 from pathlib import Path
 from datetime import datetime, timedelta
 from urllib import request as urllib_request
@@ -2930,6 +2931,17 @@ class DecksWidget(QWidget):
         self._build_deck_list()
         self._build_card_list()
         self.stack.setCurrentIndex(0)
+
+        sc_search = QShortcut(QKeySequence("Ctrl+F"), self)
+        sc_search.activated.connect(self._focus_search)
+
+    def _focus_search(self):
+        if self.stack.currentIndex() == 1:
+            self.search.setFocus()
+            self.search.selectAll()
+        else:
+            self.deck_search.setFocus()
+            self.deck_search.selectAll()
 
     def _build_deck_list(self):
         w = QWidget()
