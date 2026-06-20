@@ -8,6 +8,61 @@ from pathlib import Path
 
 import lib_deck
 
+import re as _re
+
+# Suffixes pluriels FR courants à neutraliser pour la comparaison
+_PLURAL_SUFFIXES = ["s", "x"]
+
+def _normalize_for_dup_check(text: str) -> str:
+    """Normalise un texte pour la comparaison anti-doublon :
+    minuscule, strip, retire un 's'/'x' final isolé (pluriel simple)."""
+    if not text:
+        return ""
+    t = text.strip().lower()
+    t = _re.sub(r"\s+", " ", t)
+    # Retire un pluriel simple en fin de mot (arbre/arbres, animal/animaux non géré ici volontairement)
+    if len(t) > 3 and t[-1] in ("s", "x"):
+        t = t[:-1]
+    return t
+
+def find_similar_words(deck_id, kana="", kanji="", romaji="", traduction=""):
+    """
+    Cherche des mots existants dans le deck qui ressemblent à ceux fournis
+    (insensible à la casse et au pluriel simple), sur kana/kanji/romaji/traduction.
+    Retourne la liste des mots (dict) jugés similaires.
+    """
+    if not deck_id:
+        return []
+    norm_kana  = _normalize_for_dup_check(kana)
+    norm_kanji = _normalize_for_dup_check(kanji)
+    norm_romaji = _normalize_for_dup_check(romaji)
+    norm_trad  = _normalize_for_dup_check(traduction)
+
+    if not any([norm_kana, norm_kanji, norm_romaji, norm_trad]):
+        return []
+
+    with get_connection() as c:
+        existing = c.execute(
+            "SELECT * FROM words WHERE deck_id=?", (deck_id,)
+        ).fetchall()
+
+    matches = []
+    for w in existing:
+        ek = _normalize_for_dup_check(w["kana"])
+        ej = _normalize_for_dup_check(w["kanji"])
+        er = _normalize_for_dup_check(w["romaji"])
+        et = _normalize_for_dup_check(w["traduction"])
+
+        same_kana    = norm_kana and ek and norm_kana == ek
+        same_kanji   = norm_kanji and ej and norm_kanji == ej
+        same_romaji  = norm_romaji and er and norm_romaji == er
+        same_trad    = norm_trad and et and norm_trad == et
+
+        if same_kana or same_kanji or same_romaji or same_trad:
+            matches.append(dict(w))
+
+    return matches
+
 _CFG_FILE = Path.home() / ".gaku" / "config.json"
 
 def _load_cfg() -> dict:

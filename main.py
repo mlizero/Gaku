@@ -358,7 +358,25 @@ class GakuDialog(QDialog):
     @staticmethod
     def ask(parent, title, msg) -> bool:
         d = GakuDialog(title, msg, "yesno", parent, "❓"); d.exec(); return d._result
+    
+    
+def confirm_if_similar(parent, deck_id, kana="", kanji="", romaji="", traduction="", exclude_id=None):
+    """
+    Vérifie les doublons potentiels dans le deck cible.
+    Retourne True si l'ajout/transfert peut continuer, False sinon.
+    """
+    matches = db.find_similar_words(deck_id, kana, kanji, romaji, traduction)
+    if exclude_id is not None:
+        matches = [m for m in matches if m["id"] != exclude_id]
+    if not matches:
+        return True
 
+    names = ", ".join(f"« {m['kana']}{' / ' + m['kanji'] if m['kanji'] else ''} ({m['traduction']}) »" for m in matches[:3])
+    extra = f" (+{len(matches)-3} autre(s))" if len(matches) > 3 else ""
+    return GakuDialog.ask(
+        parent, "Mot similaire détecté",
+        f"Un mot ressemblant existe déjà dans ce deck :\n{names}{extra}\n\nVoulez-vous vraiment l'ajouter ?"
+    )
 
 class InputDialog(QDialog):
     """Dialogue de saisie stylisé."""
@@ -3284,7 +3302,7 @@ class DecksWidget(QWidget):
         self.table.setSortingEnabled(True)
     
     def _on_row_double_click(self, row, col):
-        if col in (0, 7, 8):  # checkbox, focus, actions : pas d'édition
+        if col in (0, 7, 8):
             return
         item = self.table.item(row, 1)
         if not item: return
@@ -3294,6 +3312,8 @@ class DecksWidget(QWidget):
         dlg = EditWordDialog(word_data, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             v = dlg.values()
+            if not confirm_if_similar(self, self._current_deck_id, v["kana"], v["kanji"], v["romaji"], v["traduction"], exclude_id=wid):
+                return
             db.update_word(wid, v["kana"], v["traduction"], v["kanji"], v["romaji"], v["famille"], v["sens_exemple"])
             self._refresh_cards()
 
@@ -3301,6 +3321,8 @@ class DecksWidget(QWidget):
         dlg = EditWordDialog(parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             v = dlg.values()
+            if not confirm_if_similar(self, self._current_deck_id, v["kana"], v["kanji"], v["romaji"], v["traduction"]):
+                return
             db.add_word(v["kana"],v["traduction"],v["kanji"],v["romaji"],v["famille"],v["sens_exemple"], self._current_deck_id)
             self._refresh_cards()
 
@@ -3352,7 +3374,33 @@ class DecksWidget(QWidget):
         ok = accent_btn("  Transférer  ", GREEN); ok.clicked.connect(dlg.accept); br.addWidget(ok)
         ll.addLayout(br)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            db.transfer_words(ids, cb.currentData(), copy_chk.isChecked())
+            target_id = cb.currentData()
+            is_copy = copy_chk.isChecked()
+
+            # Vérification des doublons dans le deck cible
+            all_matches = []
+            for wid in ids:
+                w = db.get_word_by_id(wid)
+                if not w: continue
+                m = db.find_similar_words(target_id, w["kana"], w["kanji"], w["romaji"], w["traduction"])
+                if m:
+                    all_matches.append((w, m))
+
+            if all_matches:
+                preview = "\n".join(
+                    f"• « {src['kana']} ({src['traduction']}) » ressemble à « {m[0]['kana']} ({m[0]['traduction']}) »"
+                    for src, m in all_matches[:5]
+                )
+                extra = f"\n… et {len(all_matches)-5} autre(s)" if len(all_matches) > 5 else ""
+                proceed = GakuDialog.ask(
+                    self, "Mots similaires détectés",
+                    f"{len(all_matches)} mot(s) à transférer ressemblent à un/des mots déjà présents dans le deck cible :\n\n"
+                    f"{preview}{extra}\n\nVoulez-vous vraiment continuer ?"
+                )
+                if not proceed:
+                    return
+
+            db.transfer_words(ids, target_id, is_copy)
             self._refresh_cards()
     
     def _toggle_focus_selected(self):
