@@ -8,6 +8,61 @@ from pathlib import Path
 
 import lib_deck
 
+import re as _re
+
+# Suffixes pluriels FR courants à neutraliser pour la comparaison
+_PLURAL_SUFFIXES = ["s", "x"]
+
+def _normalize_for_dup_check(text: str) -> str:
+    """Normalise un texte pour la comparaison anti-doublon :
+    minuscule, strip, retire un 's'/'x' final isolé (pluriel simple)."""
+    if not text:
+        return ""
+    t = text.strip().lower()
+    t = _re.sub(r"\s+", " ", t)
+    # Retire un pluriel simple en fin de mot (arbre/arbres, animal/animaux non géré ici volontairement)
+    if len(t) > 3 and t[-1] in ("s", "x"):
+        t = t[:-1]
+    return t
+
+def find_similar_words(deck_id, kana="", kanji="", romaji="", traduction=""):
+    """
+    Cherche des mots existants dans le deck qui ressemblent à ceux fournis
+    (insensible à la casse et au pluriel simple), sur kana/kanji/romaji/traduction.
+    Retourne la liste des mots (dict) jugés similaires.
+    """
+    if not deck_id:
+        return []
+    norm_kana  = _normalize_for_dup_check(kana)
+    norm_kanji = _normalize_for_dup_check(kanji)
+    norm_romaji = _normalize_for_dup_check(romaji)
+    norm_trad  = _normalize_for_dup_check(traduction)
+
+    if not any([norm_kana, norm_kanji, norm_romaji, norm_trad]):
+        return []
+
+    with get_connection() as c:
+        existing = c.execute(
+            "SELECT * FROM words WHERE deck_id=?", (deck_id,)
+        ).fetchall()
+
+    matches = []
+    for w in existing:
+        ek = _normalize_for_dup_check(w["kana"])
+        ej = _normalize_for_dup_check(w["kanji"])
+        er = _normalize_for_dup_check(w["romaji"])
+        et = _normalize_for_dup_check(w["traduction"])
+
+        same_kana    = norm_kana and ek and norm_kana == ek
+        same_kanji   = norm_kanji and ej and norm_kanji == ej
+        same_romaji  = norm_romaji and er and norm_romaji == er
+        same_trad    = norm_trad and et and norm_trad == et
+
+        if same_kana or same_kanji or same_romaji or same_trad:
+            matches.append(dict(w))
+
+    return matches
+
 _CFG_FILE = Path.home() / ".gaku" / "config.json"
 
 def _load_cfg() -> dict:
@@ -59,6 +114,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS decks (
             id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL,
             name TEXT NOT NULL, description TEXT DEFAULT '', is_library INTEGER DEFAULT 0,
+            is_favorite INTEGER DEFAULT 0,
             created_at TEXT DEFAULT (datetime('now')),
             FOREIGN KEY(profile_id) REFERENCES profiles(id) ON DELETE CASCADE
         );
@@ -104,6 +160,9 @@ def init_db():
                 try: conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT DEFAULT {default}")
                 except: pass
         cols_a = {r[1] for r in conn.execute("PRAGMA table_info(activity_log)").fetchall()}
+        cols_d = {r[1] for r in conn.execute("PRAGMA table_info(decks)").fetchall()}
+        if "is_favorite" not in cols_d:
+            conn.execute("ALTER TABLE decks ADD COLUMN is_favorite INTEGER DEFAULT 0")
         if "profile_id" not in cols_a:
             try: conn.execute("ALTER TABLE activity_log ADD COLUMN profile_id INTEGER DEFAULT NULL")
             except: pass
@@ -129,19 +188,27 @@ def get_decks(profile_id=None):
     if not pid: return []
     with get_connection() as c:
         return [dict(r) for r in c.execute(
-            "SELECT d.*, COUNT(w.id) as card_count FROM decks d LEFT JOIN words w ON w.deck_id=d.id WHERE d.profile_id=? GROUP BY d.id ORDER BY d.name", (pid,)
+            "SELECT d.*, COUNT(w.id) as card_count FROM decks d LEFT JOIN words w ON w.deck_id=d.id WHERE d.profile_id=? GROUP BY d.id ORDER BY d.is_favorite DESC, d.name ASC", (pid,)
         ).fetchall()]
+    
 def create_deck(name, description="", profile_id=None, is_library=0):
     pid = profile_id or _active_profile_id
     with get_connection() as c: return c.execute("INSERT INTO decks(profile_id,name,description,is_library) VALUES(?,?,?,?)", (pid, name.strip(), description.strip(), is_library)).lastrowid
+
 def delete_deck(deck_id):
     with get_connection() as c: c.execute("DELETE FROM decks WHERE id=?", (deck_id,))
+
 def rename_deck(deck_id, new_name):
     with get_connection() as c: c.execute("UPDATE decks SET name=? WHERE id=?", (new_name.strip(), deck_id))
+
 def get_deck_by_id(deck_id):
     with get_connection() as c:
         r = c.execute("SELECT * FROM decks WHERE id=?", (deck_id,)).fetchone()
         return dict(r) if r else None
+    
+def toggle_favorite_deck(deck_id):
+    with get_connection() as c:
+        c.execute("UPDATE decks SET is_favorite=1-is_favorite WHERE id=?", (deck_id,))
 
 # ═══ Export/Import Deck ════════════════════════════════════
 def export_deck_to_csv(deck_id, filepath):
@@ -213,6 +280,22 @@ def transfer_words(word_ids, target_deck_id, copy=False):
             ph=",".join("?"*len(word_ids)); c.execute(f"UPDATE words SET deck_id=? WHERE id IN ({ph})",[target_deck_id]+list(word_ids))
 def toggle_focus(word_id):
     with get_connection() as c: c.execute("UPDATE words SET focus=1-focus WHERE id=?",(word_id,))
+def toggle_focus_bulk(word_ids):
+    """Bascule le focus individuellement pour chaque mot sélectionné."""
+    if not word_ids: return
+    with get_connection() as c:
+        ph = ",".join("?"*len(word_ids))
+        c.execute(f"UPDATE words SET focus=1-focus WHERE id IN ({ph})", list(word_ids))
+
+def set_word_level_bulk(word_ids, new_level: int):
+    """Applique un niveau de maîtrise précis à une liste de mots."""
+    if not word_ids: return
+    new_level = max(0, min(new_level, MAX_LEVEL))
+    next_rev = (datetime.now()+timedelta(days=SRS_INTERVALS[new_level])).isoformat()
+    with get_connection() as c:
+        ph = ",".join("?"*len(word_ids))
+        c.execute(f"UPDATE words SET niveau_maitrise=?, date_prochaine_revision=? WHERE id IN ({ph})",
+                   [new_level, next_rev]+list(word_ids))
 def get_familles(deck_id=None):
     with get_connection() as c:
         if deck_id: rows=c.execute("SELECT DISTINCT famille FROM words WHERE deck_id=? AND famille!='' ORDER BY famille",(deck_id,)).fetchall()
@@ -313,6 +396,32 @@ def get_activity_log(days: int = 56) -> dict[str, int]:
         else:
             rows = conn.execute("SELECT date, total_count FROM activity_log WHERE date >= ? ORDER BY date", (since,)).fetchall()
         return {r["date"]: r["total_count"] for r in rows}
+
+def get_current_streak() -> int:
+    """Calcule le nombre de jours consécutifs d'activité (jusqu'à aujourd'hui ou hier)."""
+    pid = _active_profile_id
+    with get_connection() as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(activity_log)").fetchall()]
+        if "profile_id" in cols and pid:
+            rows = conn.execute("SELECT date FROM activity_log WHERE profile_id=? ORDER BY date DESC", (pid,)).fetchall()
+        else:
+            rows = conn.execute("SELECT date FROM activity_log ORDER BY date DESC").fetchall()
+
+    dates = {datetime.strptime(r["date"], "%Y-%m-%d").date() for r in rows}
+    if not dates:
+        return 0
+
+    today = datetime.now().date()
+    # Le streak compte si l'utilisateur a joué aujourd'hui OU hier (pour ne pas casser le streak avant minuit)
+    cursor = today if today in dates else (today - timedelta(days=1))
+    if cursor not in dates:
+        return 0
+
+    streak = 0
+    while cursor in dates:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
     
 def get_stats(deck_id=None) -> dict:
     import sys

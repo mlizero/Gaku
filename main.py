@@ -5,9 +5,11 @@ V3 Features: Profiles, Decks, Anki mode, Numbers, Grammar, Custom dialogs, Libra
 All V2 features fully preserved.
 """
 import os, sys, io, struct, math, json, random
+from PyQt6.QtGui import QShortcut, QKeySequence
 from pathlib import Path
 from datetime import datetime, timedelta
 from urllib import request as urllib_request
+from PyQt6.QtCore import QPropertyAnimation
 
 from PyQt6.QtCore  import (Qt, QThread, pyqtSignal, QTimer,
                             QPropertyAnimation, QEasingCurve, QSettings,
@@ -21,7 +23,7 @@ from PyQt6.QtWidgets import (
     QTabWidget, QProgressBar, QFileDialog, QMessageBox, QStackedWidget,
     QFrame, QScrollArea, QHeaderView, QSizePolicy, QAbstractItemView,
     QDialog, QDialogButtonBox, QSlider, QGroupBox, QGraphicsOpacityEffect,
-    QListWidget, QListWidgetItem,
+    QListWidget, QListWidgetItem, QToolTip, 
 )
 
 import database as db
@@ -179,7 +181,7 @@ QListWidget::item:hover {{ background:#1a1a30; }}
 BTN_ANS = f"""
     QPushButton {{
         background:{BG2}; color:{TEXT}; border:2px solid #2a2a4a;
-        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:center;
     }}
     QPushButton:hover {{ border-color:{ACCENT2}; background:#161632; }}
     QPushButton:disabled {{ background:{BG2}; color:{TEXT}; }}
@@ -187,13 +189,13 @@ BTN_ANS = f"""
 BTN_ANS_OK = f"""
     QPushButton {{
         background:#0d3320; border:2px solid {GREEN};
-        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left; color:#81c784;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:center; color:#81c784;
     }}
 """
 BTN_ANS_FAIL = f"""
     QPushButton {{
         background:#3a0d0d; border:2px solid {RED};
-        border-radius:12px; padding:14px 16px; font-size:18px; text-align:left; color:#ef9a9a;
+        border-radius:12px; padding:14px 16px; font-size:18px; text-align:center; color:#ef9a9a;
     }}
 """
 BTN_KANA_UNSEL = f"""
@@ -358,7 +360,74 @@ class GakuDialog(QDialog):
     @staticmethod
     def ask(parent, title, msg) -> bool:
         d = GakuDialog(title, msg, "yesno", parent, "❓"); d.exec(); return d._result
+    
+class Toast(QWidget):
+    """Petite notification flottante auto-disparaissante."""
+    def __init__(self, text, parent, color=None, duration=2200):
+        super().__init__(parent)
+        color = color or GREEN
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 12, 18, 12)
+        lbl = QLabel(text)
+        lbl.setStyleSheet(f"color:#fff; font-size:13px; font-weight:bold;")
+        lay.addWidget(lbl)
+        self.setStyleSheet(f"background:{color}; border-radius:10px;")
+
+        self.adjustSize()
+        self._position(parent)
+        self.show()
+
+        self._opacity = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._opacity)
+        self._anim = QPropertyAnimation(self._opacity, b"opacity")
+        self._anim.setDuration(400)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.start()
+
+        QTimer.singleShot(duration, self._fade_out)
+
+    def _position(self, parent):
+        if parent:
+            top_level = parent.window()
+            x = top_level.x() + top_level.width() - self.width() - 30
+            y = top_level.y() + top_level.height() - self.height() - 50
+            self.move(x, y)
+
+    def _fade_out(self):
+        anim = QPropertyAnimation(self._opacity, b"opacity")
+        anim.setDuration(400)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.finished.connect(self.close)
+        anim.start()
+        self._anim2 = anim  # garder une référence pour éviter le garbage collect
+
+    @staticmethod
+    def show_toast(parent, text, color=None):
+        Toast(text, parent, color)
+
+def confirm_if_similar(parent, deck_id, kana="", kanji="", romaji="", traduction="", exclude_id=None):
+    """
+    Vérifie les doublons potentiels dans le deck cible.
+    Retourne True si l'ajout/transfert peut continuer, False sinon.
+    """
+    matches = db.find_similar_words(deck_id, kana, kanji, romaji, traduction)
+    if exclude_id is not None:
+        matches = [m for m in matches if m["id"] != exclude_id]
+    if not matches:
+        return True
+
+    names = ", ".join(f"« {m['kana']}{' / ' + m['kanji'] if m['kanji'] else ''} ({m['traduction']}) »" for m in matches[:3])
+    extra = f" (+{len(matches)-3} autre(s))" if len(matches) > 3 else ""
+    return GakuDialog.ask(
+        parent, "Mot similaire détecté",
+        f"Un mot ressemblant existe déjà dans ce deck :\n{names}{extra}\n\nVoulez-vous vraiment l'ajouter ?"
+    )
 
 class InputDialog(QDialog):
     """Dialogue de saisie stylisé."""
@@ -1664,6 +1733,8 @@ class QuizSessionWidget(QWidget):
             QTimer.singleShot(100, self.write_input.setFocus)
 
         self.feedback.setText(""); self.btn_next.setVisible(False)
+        self._waiting_next = False
+        self.write_input.setReadOnly(False)
 
         # Timer
         use_timer = timer_enabled()
@@ -1829,6 +1900,19 @@ class QuizWidget(QWidget):
 
     def _start(self, cfg: dict, resume_state: dict = None):
         if resume_state == {}: resume_state = None
+
+        # Vérification préalable : au moins un mot disponible
+        if not resume_state:
+            preview = db.get_words_for_session(
+                cfg.get("famille"), cfg["size"], "random",
+                cfg.get("focus_only", False), cfg.get("deck_id")
+            )
+            if not preview:
+                GakuDialog.warn(self, "Aucun mot disponible",
+                    "Aucune carte ne correspond à ces paramètres.\n"
+                    "Vérifiez le deck, la famille ou les filtres sélectionnés.")
+                return  # ← on ne lance rien
+
         if self.session:
             self.stack.removeWidget(self.session); self.session.deleteLater()
         if cfg.get("mode") == "anki":
@@ -1998,6 +2082,12 @@ class KanaQuizSession(QWidget):
         self.phase_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.phase_lbl)
 
+        self.feedback = QLabel("")
+        self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.feedback.setStyleSheet("font-size:14px; font-weight:bold;")
+        self.feedback.setFixedHeight(30)
+        root.addWidget(self.feedback)
+
         self.card = card_frame(); self.card.setMinimumHeight(180)
         cl = QVBoxLayout(self.card); cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.q_label = QLabel("")
@@ -2037,12 +2127,6 @@ class KanaQuizSession(QWidget):
         self.btn_validate.clicked.connect(self._answer_write)
         wl.addWidget(self.btn_validate, alignment=Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.write_widget)
-
-        self.feedback = QLabel("")
-        self.feedback.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.feedback.setStyleSheet("font-size:14px; font-weight:bold;")
-        self.feedback.setFixedHeight(30)
-        root.addWidget(self.feedback)
 
         self.btn_next = QPushButton("Suivant  →")
         self.btn_next.setStyleSheet(f"background:{BG4}; font-size:15px; font-weight:bold; padding:10px 40px; border-radius:9px;")
@@ -2111,11 +2195,12 @@ class KanaQuizSession(QWidget):
             random.shuffle(choices)
             self.correct_idx = choices.index(rom)
             for btn, c in zip(self.ans_btns, choices):
-                btn.setText(c); btn.setEnabled(True); btn.setStyleSheet(BTN_ANS)
+                btn.setText(c); btn.setEnabled(True)
+                btn.setStyleSheet(BTN_ANS + "QPushButton { font-size:32px; }")
         else:
             self.current_kana = kana; self.current_romaji = rom
             self.q_label.setText(rom)
-            self.q_label.setStyleSheet("font-size:44px; font-weight:bold; color:#fff;")
+            self.q_label.setStyleSheet("font-size:72px; font-weight:bold; color:#fff;")
             pool = [p for p in self.kana_list if p[0] != kana]
             wrongs = random.sample(pool, min(3, len(pool)))
             choices = [kana] + [w[0] for w in wrongs]
@@ -2128,13 +2213,21 @@ class KanaQuizSession(QWidget):
 
     def _answer_qcm(self, idx):
         ok = (idx == self.correct_idx)
+        ph = self.phases[self.phase_idx]
+        is_kana_choice = (ph == 1)  # Lv2 : romaji → kana (gros texte)
+        font_extra = "QPushButton { font-size:30px; }" if ph == 1 else \
+                     "QPushButton { font-size:32px; }" if ph == 0 else ""
         for i, btn in enumerate(self.ans_btns):
             btn.setEnabled(False)
-            if i == self.correct_idx:     btn.setStyleSheet(BTN_ANS_OK)
-            elif i == idx and not ok:     btn.setStyleSheet(BTN_ANS_FAIL)
+            if i == self.correct_idx:       btn.setStyleSheet(BTN_ANS_OK + font_extra)
+            elif i == idx and not ok:       btn.setStyleSheet(BTN_ANS_FAIL + font_extra)
+            else:                           btn.setStyleSheet(BTN_ANS + font_extra)
         self._process(ok)
 
     def _answer_write(self):
+        if getattr(self, '_waiting_next', False):
+            self._next()
+            return
         typed = self.write_input.text().strip()
         if not typed: return
         self.write_input.setEnabled(False); self.btn_validate.setEnabled(False)
@@ -2145,20 +2238,23 @@ class KanaQuizSession(QWidget):
 
     def _process(self, ok):
         self.total += 1
+        ph = self.phases[self.phase_idx]
+        is_write = ph in (2, 3)
+
         if ok:
             self.correct += 1; self.ph_correct += 1
             if sfx_enabled(): play_sfx("correct", sfx_vol())
-            self.feedback.setText(f"✅  Correct !  {self.current_kana} = {self.current_romaji}")
-            self.feedback.setStyleSheet(f"font-size:14px; color:{GREEN};")
+            self.feedback.setText(f"✅  {self.current_kana} = {self.current_romaji}")
+            self.feedback.setStyleSheet(f"font-size:13px; color:{GREEN}; font-weight:bold;")
         else:
             if sfx_enabled(): play_sfx("wrong", sfx_vol())
-            self.feedback.setText(f"❌  {self.current_kana} = {self.current_romaji}")
-            self.feedback.setStyleSheet(f"font-size:14px; color:{RED};")
+            self.feedback.setText(f"❌  Réponse : {self.current_romaji}")
+            self.feedback.setStyleSheet(f"font-size:13px; color:{RED}; font-weight:bold;")
 
         # Flash carte
         color = GREEN if ok else RED
         bg    = "#071f10" if ok else "#1f0707"
-        style_on = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
+        style_on  = f"QFrame#card {{ background:{bg}; border-radius:16px; border:2px solid {color}; }}"
         style_off = ""
         delay = 500
         QTimer.singleShot(delay,       lambda: self.card.setStyleSheet(style_on))
@@ -2167,17 +2263,46 @@ class KanaQuizSession(QWidget):
         QTimer.singleShot(delay + 450, lambda: self.card.setStyleSheet(style_off))
 
         self.score_lbl.setText(f"✓ {self.correct}  ✗ {self.total-self.correct}")
-        self.btn_next.setVisible(True)
+
+        if is_write:
+            # Auto-avance : Entrée ou délai automatique
+            self._waiting_next = True
+            delay_ms = 700 if ok else 1400
+            self._auto_timer = QTimer(self)
+            self._auto_timer.setSingleShot(True)
+            self._auto_timer.timeout.connect(self._auto_next)
+            self._auto_timer.start(delay_ms)
+            # Remettre le focus sur l'input pour que Entrée fonctionne
+            self.write_input.setEnabled(True)
+            self.write_input.setReadOnly(True)
+            QTimer.singleShot(50, self.write_input.setFocus)
+            self.btn_next.setVisible(False)
+        else:
+            self.btn_next.setVisible(False)
+            delay_ms = 600 if ok else 1200
+            self._auto_timer = QTimer(self)
+            self._auto_timer.setSingleShot(True)
+            self._auto_timer.timeout.connect(self._auto_next)
+            self._auto_timer.start(delay_ms)
 
         if auto_tts():
-            expected_idx = self.q_idx 
-            delay = 1000 if ok else 1200
-            QTimer.singleShot(delay, lambda c=expected_idx: self._play_tts_safe(c))
+            expected_idx = self.q_idx
+            tts_delay = 800 if ok else 1200
+            QTimer.singleShot(tts_delay, lambda c=expected_idx: self._play_tts_safe(c))
+
+    def _auto_next(self):
+        self._next()
 
     def _next(self):
+        self._waiting_next = False
+        if hasattr(self, '_auto_timer') and self._auto_timer.isActive():
+            self._auto_timer.stop()
         self.q_idx += 1
         self.write_input.setStyleSheet("font-size:24px; padding:14px; border:2px solid #2a2a4a; border-radius:10px;")
+        self.write_input.setReadOnly(False)
         self._show_q()
+
+    
 
     def _show_results(self):
         pct = round(self.correct / self.total * 100) if self.total else 0
@@ -2664,10 +2789,11 @@ from PyQt6.QtCore import QVariantAnimation, pyqtProperty
 
 class FannedDeckWidget(QWidget):
     """Dessine un effet de cartes empilées s'ouvrant en éventail au survol."""
-    def __init__(self, is_library=False, card_count=0, parent=None):
+    def __init__(self, is_library=False, is_favorite=False, card_count=0, parent=None):
         super().__init__(parent)
         self.setFixedSize(320, 270)
         self.is_library = is_library
+        self.is_favorite = is_favorite
         self.card_count = card_count
         
         # --- NOUVEAU : Paramètres d'animation ---
@@ -2730,17 +2856,120 @@ class FannedDeckWidget(QWidget):
             p.drawRoundedRect(cx, cy, card_w, card_h, 12, 12)
             p.restore()
 
-        border_front = ACCENT2 if self.is_library else "#5c5c7a"
+        if self.is_favorite:
+            border_front = "#f5d76e"   # jaune pastel favori
+        elif self.is_library:
+            border_front = ACCENT2
+        else:
+            border_front = "#5c5c7a"
         
         # On dessine avec les angles actuellement animés
         for i, angle in enumerate(current_angles):
-            if i == len(current_angles) - 1: # La dernière carte de la liste est toujours celle de face (0)
+            if i == len(current_angles) - 1:
                 draw_card(angle, BG2, border_front)
             else:
                 bg = "#15152a" if i % 2 == 0 else "#1a1a30"
                 draw_card(angle, bg, "#252540")
 
         p.end()
+
+class SetLevelDialog(QDialog):
+    """Dialogue pour modifier manuellement le niveau de maîtrise d'un mot."""
+    def __init__(self, word_id: int, current_level: int, parent=None):
+        super().__init__(parent)
+        self.word_id = word_id
+        self.current_level = current_level
+        self.setWindowTitle("Niveau de maîtrise")
+        self.setModal(True)
+        self.setMinimumWidth(380)
+        self.setStyleSheet(f"QDialog {{ background:{BG2}; border:1px solid #252540; border-radius:16px; }}")
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(16)
+        lay.setContentsMargins(28, 24, 28, 24)
+
+        # Titre
+        title = QLabel("✏️  Modifier le niveau de maîtrise")
+        title.setStyleSheet(f"font-size:16px; font-weight:bold; color:{ACCENT};")
+        lay.addWidget(title)
+
+        # Niveau actuel
+        self._level = current_level
+        self._lbl = QLabel()
+        self._lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl.setStyleSheet("font-size:15px;")
+        lay.addWidget(self._lbl)
+
+        # Boutons +/- et affichage niveau
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(12)
+
+        self._minus_btn = QPushButton("▼")
+        self._minus_btn.setFixedSize(44, 44)
+        self._minus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._minus_btn.setStyleSheet(f"background:{RED}33; color:{RED}; font-size:18px; border-radius:8px; font-weight:bold;")
+        self._minus_btn.clicked.connect(self._decrement)
+        ctrl_row.addWidget(self._minus_btn)
+
+        self._level_box = QLabel()
+        self._level_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._level_box.setFixedSize(120, 44)
+        self._level_box.setStyleSheet(f"font-size:22px; font-weight:bold; border-radius:8px; border:1px solid #252540;")
+        ctrl_row.addWidget(self._level_box)
+
+        self._plus_btn = QPushButton("▲")
+        self._plus_btn.setFixedSize(44, 44)
+        self._plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._plus_btn.setStyleSheet(f"background:{GREEN}33; color:{GREEN}; font-size:18px; border-radius:8px; font-weight:bold;")
+        self._plus_btn.clicked.connect(self._increment)
+        ctrl_row.addWidget(self._plus_btn)
+
+        lay.addLayout(ctrl_row)
+
+        # Boutons OK / Annuler
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel = QPushButton("  Annuler  ")
+        cancel.setStyleSheet(f"background:{BG3}; padding:10px 24px; border-radius:8px;")
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel.clicked.connect(self.reject)
+        btn_row.addWidget(cancel)
+        ok = accent_btn("  Appliquer  ", ACCENT2)
+        ok.clicked.connect(self._apply)
+        btn_row.addWidget(ok)
+        lay.addLayout(btn_row)
+
+        self._refresh_display()
+
+    def _refresh_display(self):
+        color = LEVEL_COLORS[self._level]
+        name  = db.LEVEL_NAMES[self._level]
+        self._lbl.setText(f"Niveau actuel : <b style='color:{LEVEL_COLORS[self.current_level]}'>{db.LEVEL_NAMES[self.current_level]}</b>")
+        self._level_box.setText(f"{self._level}")
+        self._level_box.setStyleSheet(
+            f"font-size:22px; font-weight:bold; border-radius:8px; "
+            f"border:2px solid {color}; color:{color}; background:{color}22;"
+        )
+        self._minus_btn.setEnabled(self._level > 0)
+        self._plus_btn.setEnabled(self._level < 5)
+
+    def _increment(self):
+        if self._level < 5:
+            self._level += 1
+            self._refresh_display()
+
+    def _decrement(self):
+        if self._level > 0:
+            self._level -= 1
+            self._refresh_display()
+
+    def _set_level(self, lvl: int):
+        self._level = lvl
+        self._refresh_display()
+
+    def _apply(self):
+        db.set_word_level(self.word_id, self._level)
+        self.accept()
 
 class DecksWidget(QWidget):
     """Onglet Decks — vue grille de decks + vue liste de cartes."""
@@ -2753,6 +2982,17 @@ class DecksWidget(QWidget):
         self._build_card_list()
         self.stack.setCurrentIndex(0)
 
+        sc_search = QShortcut(QKeySequence("Ctrl+F"), self)
+        sc_search.activated.connect(self._focus_search)
+
+    def _focus_search(self):
+        if self.stack.currentIndex() == 1:
+            self.search.setFocus()
+            self.search.selectAll()
+        else:
+            self.deck_search.setFocus()
+            self.deck_search.selectAll()
+
     def _build_deck_list(self):
         w = QWidget()
         root = QVBoxLayout(w)
@@ -2764,6 +3004,11 @@ class DecksWidget(QWidget):
         t.setObjectName("title")
         tr.addWidget(t)
         tr.addStretch()
+        self.deck_search = QLineEdit()
+        self.deck_search.setPlaceholderText("🔍  Rechercher un deck…")
+        self.deck_search.setMinimumWidth(220)
+        self.deck_search.textChanged.connect(self.refresh)
+        tr.addWidget(self.deck_search)
         btn_new = accent_btn("＋  Nouveau deck", ACCENT2)
         btn_new.clicked.connect(self._new_deck)
         tr.addWidget(btn_new)
@@ -2829,14 +3074,27 @@ class DecksWidget(QWidget):
         self.sel_all_chk = QCheckBox("Tout sélectionner")
         self.sel_all_chk.stateChanged.connect(self._toggle_all)
         mass_bar.addWidget(self.sel_all_chk)
+
         btn_del_sel = accent_btn("🗑  Supprimer sélection", RED)
         btn_del_sel.setStyleSheet(f"QPushButton {{ background:{RED}33; color:{RED}; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid {RED}; border-radius:7px; }} QPushButton:hover {{ background:{RED}; color:#fff; }}")
         btn_del_sel.clicked.connect(self._delete_selected)
         mass_bar.addWidget(btn_del_sel)
+
         btn_move = accent_btn("📦→ Transférer", ACCENT2)
         btn_move.setStyleSheet(f"QPushButton {{ background:{ACCENT2}33; color:{ACCENT2}; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid {ACCENT2}; border-radius:7px; }} QPushButton:hover {{ background:{ACCENT2}; color:#fff; }}")
         btn_move.clicked.connect(self._transfer_selected)
         mass_bar.addWidget(btn_move)
+
+        btn_focus = accent_btn("⭐ Focus", "#ffd700")
+        btn_focus.setStyleSheet(f"QPushButton {{ color:#ffd700; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid #ffd700; border-radius:7px; }} QPushButton:hover {{ background:#ffd700; color:#1a1a2e; }}")
+        btn_focus.clicked.connect(self._toggle_focus_selected)
+        mass_bar.addWidget(btn_focus)
+
+        btn_lvl = accent_btn("⚡ Maitrise", ORANGE)
+        btn_lvl.setStyleSheet(f"QPushButton {{ color:{ORANGE}; font-size:13px; font-weight:bold; padding:6px 14px; border:1px solid {ORANGE}; border-radius:7px; }} QPushButton:hover {{ background:{ORANGE}; color:#fff; }}")
+        btn_lvl.clicked.connect(self._set_level_selected)
+        mass_bar.addWidget(btn_lvl)
+
         mass_bar.addStretch()
         root.addLayout(mass_bar)
 
@@ -2861,14 +3119,21 @@ class DecksWidget(QWidget):
         self.table.setColumnWidth(7, 32)
         self.table.setSortingEnabled(True)
         root.addWidget(self.table)
+        self.table.cellDoubleClicked.connect(self._on_row_double_click)
         self.stack.addWidget(w)
         self._current_deck_id = None
 
     def refresh(self):
+        if self.stack.currentIndex() == 1 and self._current_deck_id is not None:
+            self._refresh_cards()
+
         self.deck_grid.clear()
         self.deck_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         decks = db.get_decks()
+        query = self.deck_search.text().strip().lower()
+        if query:
+            decks = [d for d in decks if query in d["name"].lower()]
         if not decks:
             empty_container = QWidget()
             main_v_lay = QVBoxLayout(empty_container)
@@ -2885,19 +3150,41 @@ class DecksWidget(QWidget):
             self.deck_grid.addWidget(empty_container)
         else:
             for d in decks:
-                is_lib = bool(d.get("is_library"))
-                fan_card = FannedDeckWidget(is_library=is_lib, card_count=d['card_count'])
+                is_lib  = bool(d.get("is_library"))
+                is_fav  = bool(d.get("is_favorite"))
+                fan_card = FannedDeckWidget(is_library=is_lib, is_favorite=is_fav, card_count=d['card_count'])
 
                 content = QWidget(fan_card)
-                # --- NOUVELLES COORDONNÉES ET TAILLE (X=55, Y=35, W=210, H=190) ---
-                content.setGeometry(55, 35, 210, 190) 
+                content.setGeometry(55, 35, 210, 190)
                 cl = QVBoxLayout(content)
                 cl.setSpacing(6)
                 cl.setContentsMargins(16, 16, 16, 16)
 
+                # ── Ligne titre + étoile favori ──
+                title_row = QHBoxLayout()
+                title_row.setSpacing(4)
+
+                # ── Titre ──
                 name = QLabel(d["name"])
                 name.setStyleSheet("font-size:18px; font-weight:bold; color:#fff;")
                 name.setWordWrap(True)
+
+                # ── Étoile favori positionnée en absolu en haut à droite ──
+                btn_fav = QPushButton("★" if is_fav else "☆", fan_card)
+                btn_fav.setFixedSize(24, 24)
+                btn_fav.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_fav.setToolTip("Retirer des favoris" if is_fav else "Ajouter aux favoris")
+                btn_fav.setStyleSheet(
+                    f"background:transparent; color:#f5d76e; "
+                    f"font-size:16px; border:none; padding:0;"
+                )
+                btn_fav.move(55 + 210 - 24 - 8, 35 + 8)  # 55=offset X de content, 35=offset Y
+                btn_fav.raise_()
+                btn_fav.clicked.connect(lambda _, did=d["id"]: (db.toggle_favorite_deck(did), self.refresh()))
+
+                cl.addWidget(name)
+
+                
 
                 count = QLabel(f"📄 {d['card_count']} cartes")
                 count.setStyleSheet(f"color:{TEXT_DIM}; font-size:13px;")
@@ -2906,7 +3193,7 @@ class DecksWidget(QWidget):
                 if lib_badge:
                     lib_badge.setStyleSheet(f"font-size:12px; color:{ACCENT2}; font-weight:bold;")
 
-                cl.addWidget(name)
+                cl.addLayout(title_row)   # ← title_row au lieu de addWidget(name)
                 cl.addWidget(count)
                 if lib_badge: cl.addWidget(lib_badge)
                 cl.addStretch()
@@ -2962,6 +3249,7 @@ class DecksWidget(QWidget):
     def _del_deck(self, did, name):
         if GakuDialog.ask(self, "Supprimer ?", f"Supprimer le deck «{name}» et toutes ses cartes ?"):
             db.delete_deck(did); self.refresh()
+            Toast.show_toast(self, f"✓ Deck « {name} » supprimé", RED)
 
     def _open_deck(self, did, name):
         self._current_deck_id = did
@@ -2998,9 +3286,19 @@ class DecksWidget(QWidget):
             self.table.setCellWidget(r, 0, chk_w)
 
             # On crée l'item Kana et on cache l'ID du mot dedans pour le retrouver peu importe le tri
-            kana_item = QTableWidgetItem(str(w.get("kana", "") or ""))
+            kana_text = str(w.get("kana", "") or "")
+            try:
+                date_ajout = datetime.fromisoformat(w.get("date_ajout", ""))
+                is_recent = (datetime.now() - date_ajout) < timedelta(hours=48)
+            except (ValueError, TypeError):
+                is_recent = False
+            if is_recent:
+                kana_text = f"🆕 {kana_text}"
+            kana_item = QTableWidgetItem(kana_text)
             kana_item.setFlags(kana_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             kana_item.setData(Qt.ItemDataRole.UserRole, w["id"])
+            if is_recent:
+                kana_item.setToolTip("Ajouté récemment")
             self.table.setItem(r, 1, kana_item)
 
             # Reste des colonnes
@@ -3041,10 +3339,18 @@ class DecksWidget(QWidget):
                 def f(): db.set_word_level(wid,0); self._refresh_cards()
                 return f
 
+            def mk_set_level(wid, cur_lvl):
+                def f():
+                    dlg = SetLevelDialog(wid, cur_lvl, self)
+                    if dlg.exec() == QDialog.DialogCode.Accepted:
+                        self._refresh_cards()
+                return f
+
             def mk_delete(wid):
                 def f():
                     if GakuDialog.ask(self, "Supprimer ?", "Supprimer définitivement cette carte ?"):
                         db.delete_word(wid); self._refresh_cards()
+                        Toast.show_toast(self, "✓ Mot supprimé du deck", RED)
                 return f
 
             def mk_tts(wid):
@@ -3058,9 +3364,9 @@ class DecksWidget(QWidget):
                 return f
 
             for label, tooltip, func, col in [
-                ("✎", "Modifier la carte", mk_edit(w["id"]), BG4),
                 ("⭐", "Toggle Focus", mk_focus(w["id"]), "#2a2a4a"),
                 ("↩", "Réinitialiser niveau", mk_reset(w["id"]), RED+"33"),
+                ("⚡", "Modifier le niveau de maîtrise", mk_set_level(w["id"], w["niveau_maitrise"]), ORANGE+"33"),
                 ("🔊", "Écouter", mk_tts(w["id"]), BG3),
                 ("✕", "Supprimer", mk_delete(w["id"]), "#3a0d0d"),
             ]:
@@ -3076,13 +3382,32 @@ class DecksWidget(QWidget):
             
         # On réactive le tri une fois que toutes les cartes sont placées
         self.table.setSortingEnabled(True)
+    
+    def _on_row_double_click(self, row, col):
+        if col in (0, 7, 8):
+            return
+        item = self.table.item(row, 1)
+        if not item: return
+        wid = item.data(Qt.ItemDataRole.UserRole)
+        if wid is None: return
+        word_data = db.get_word_by_id(wid)
+        dlg = EditWordDialog(word_data, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            v = dlg.values()
+            if not confirm_if_similar(self, self._current_deck_id, v["kana"], v["kanji"], v["romaji"], v["traduction"], exclude_id=wid):
+                return
+            db.update_word(wid, v["kana"], v["traduction"], v["kanji"], v["romaji"], v["famille"], v["sens_exemple"])
+            self._refresh_cards()
 
     def _add_card(self):
         dlg = EditWordDialog(parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             v = dlg.values()
+            if not confirm_if_similar(self, self._current_deck_id, v["kana"], v["kanji"], v["romaji"], v["traduction"]):
+                return
             db.add_word(v["kana"],v["traduction"],v["kanji"],v["romaji"],v["famille"],v["sens_exemple"], self._current_deck_id)
             self._refresh_cards()
+            Toast.show_toast(self, f"✓ Mot ajouté ✓")
 
     def _get_selected_ids(self):
         ids = []
@@ -3107,7 +3432,9 @@ class DecksWidget(QWidget):
         ids = self._get_selected_ids()
         if not ids: return
         if GakuDialog.ask(self, "Supprimer", f"Supprimer {len(ids)} carte(s) sélectionnée(s) ?"):
+            n = len(ids)
             db.delete_words(ids); self._refresh_cards()
+            Toast.show_toast(self, f"✓ {n} mot{'s' if n > 1 else ''} supprimé{'s' if n > 1 else ''} du deck", RED)
 
     def _transfer_selected(self):
         ids = self._get_selected_ids()
@@ -3132,7 +3459,98 @@ class DecksWidget(QWidget):
         ok = accent_btn("  Transférer  ", GREEN); ok.clicked.connect(dlg.accept); br.addWidget(ok)
         ll.addLayout(br)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            db.transfer_words(ids, cb.currentData(), copy_chk.isChecked())
+            target_id = cb.currentData()
+            is_copy = copy_chk.isChecked()
+            target_name = cb.currentText()
+
+            # Vérification des doublons dans le deck cible
+            all_matches = []
+            for wid in ids:
+                w = db.get_word_by_id(wid)
+                if not w: continue
+                m = db.find_similar_words(target_id, w["kana"], w["kanji"], w["romaji"], w["traduction"])
+                if m:
+                    all_matches.append((w, m))
+
+            if all_matches:
+                preview = "\n".join(
+                    f"• « {src['kana']} ({src['traduction']}) » ressemble à « {m[0]['kana']} ({m[0]['traduction']}) »"
+                    for src, m in all_matches[:5]
+                )
+                extra = f"\n… et {len(all_matches)-5} autre(s)" if len(all_matches) > 5 else ""
+                proceed = GakuDialog.ask(
+                    self, "Mots similaires détectés",
+                    f"{len(all_matches)} mot(s) à transférer ressemblent à des mots déjà présents dans le deck cible :\n\n"
+                    f"{preview}{extra}\n\nVoulez-vous vraiment continuer ?"
+                )
+                if not proceed:
+                    return
+
+            n = len(ids)
+            db.transfer_words(ids, target_id, is_copy)
+            self._refresh_cards()
+            action = "copié" if is_copy else "transféré"
+            Toast.show_toast(self, f"✓ {n} mot{'s' if n > 1 else ''} {action}{'s' if n > 1 else ''} dans « {target_name} »", GREEN)
+    
+    def _toggle_focus_selected(self):
+        ids = self._get_selected_ids()
+        if not ids: return
+        db.toggle_focus_bulk(ids)
+        self._refresh_cards()
+
+    def _set_level_selected(self):
+        ids = self._get_selected_ids()
+        if not ids: return
+
+        dlg = QDialog(self); dlg.setWindowTitle("Modifier le niveau en masse")
+        dlg.setModal(True); dlg.setMinimumWidth(400)
+        dlg.setStyleSheet(f"QDialog {{ background:{BG2}; border:1px solid #252540; border-radius:16px; }}")
+
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(16); lay.setContentsMargins(28, 24, 28, 24)
+
+        title = QLabel(f"⚡ Modifier le niveau de {len(ids)} carte(s)")
+        title.setStyleSheet(f"font-size:16px; font-weight:bold; color:{ACCENT};")
+        lay.addWidget(title)
+
+        info = QLabel("Choisis le niveau à appliquer à toute la sélection :")
+        info.setStyleSheet(f"font-size:13px; color:{TEXT_DIM};")
+        lay.addWidget(info)
+
+        row = QHBoxLayout(); row.setSpacing(6)
+        chosen = {"level": None}
+        btns = []
+        for lvl in range(6):
+            color = LEVEL_COLORS[lvl]
+            b = QPushButton(str(lvl))
+            b.setFixedSize(48, 40)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(db.LEVEL_NAMES[lvl])
+            b.setStyleSheet(f"background:{color}33; color:{color}; font-size:14px; font-weight:bold; border-radius:8px; border:1px solid {color}55;")
+            def make_pick(l=lvl, btn=b):
+                def f():
+                    chosen["level"] = l
+                    for other in btns:
+                        c = LEVEL_COLORS[int(other.text())]
+                        other.setStyleSheet(f"background:{c}33; color:{c}; font-size:14px; font-weight:bold; border-radius:8px; border:1px solid {c}55;")
+                    btn.setStyleSheet(f"background:{color}; color:#fff; font-size:14px; font-weight:bold; border-radius:8px; border:2px solid #fff;")
+                return f
+            b.clicked.connect(make_pick())
+            row.addWidget(b); btns.append(b)
+        lay.addLayout(row)
+
+        br = QHBoxLayout(); br.addStretch()
+        cancel = QPushButton("  Annuler  ")
+        cancel.setStyleSheet(f"background:{BG3}; padding:10px 24px; border-radius:8px;")
+        cancel.clicked.connect(dlg.reject)
+        br.addWidget(cancel)
+        ok = accent_btn("  Appliquer  ", ACCENT2)
+        ok.clicked.connect(dlg.accept)
+        br.addWidget(ok)
+        lay.addLayout(br)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted and chosen["level"] is not None:
+            db.set_word_level_bulk(ids, chosen["level"])
             self._refresh_cards()
 
     def _export_deck(self):
@@ -3766,16 +4184,50 @@ class GrammarWidget(QWidget):
 class ActivityHeatmap(QWidget):
     """Heatmap d'activité façon GitHub."""
     def __init__(self, parent=None):
-        super().__init__(parent); self.activity = {}; self.setMinimumHeight(160)
+        super().__init__(parent)
+        self.activity = {}
+        self.setMinimumHeight(160)
+        self.setMouseTracking(True)
+
     def set_data(self, activity):
         self.activity = activity; self.update()
+
+    def _cell_params(self):
+        """Retourne les paramètres de grille (réutilisés dans paint et mouse)."""
+        cell = 14; pad = 4; left_margin = 35; top_margin = 25
+        cols = min(52, (self.width() - left_margin - 10) // (cell + pad))
+        today = datetime.now().date()
+        start = today - timedelta(days=today.weekday() + (cols - 1) * 7)
+        return cell, pad, left_margin, top_margin, cols, today, start
+
+    def mouseMoveEvent(self, event):
+        cell, pad, left_margin, top_margin, cols, today, start = self._cell_params()
+        mx, my = event.position().x(), event.position().y()
+        rows = 7
+        for c in range(cols):
+            for r in range(rows):
+                x = left_margin + c * (cell + pad)
+                y = top_margin + r * (cell + pad)
+                if x <= mx <= x + cell and y <= my <= y + cell:
+                    date = start + timedelta(days=c * 7 + r)
+                    if date > today:
+                        QToolTip.hideText()
+                        return
+                    val = self.activity.get(date.strftime("%Y-%m-%d"), 0)
+                    date_str = date.strftime("%d/%m/%y")
+                    tip = f"{date_str}  —  {val} mot révisé{'s' if val > 1 else ''}" if val else f"{date_str}  —  Aucune activité"
+                    QToolTip.showText(event.globalPosition().toPoint(), tip, self)
+                    return
+        QToolTip.hideText()
+
+    def leaveEvent(self, event):
+        QToolTip.hideText()
+
     def paintEvent(self, event):
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        cell = 14; pad = 4; left_margin = 35; top_margin = 25
-        cols = min(52, (w - left_margin - 10) // (cell + pad)); rows = 7
-        today = datetime.now().date()
-        start = today - timedelta(days=today.weekday() + (cols-1)*7)
+        cell, pad, left_margin, top_margin, cols, today, start = self._cell_params()
+        rows = 7
         max_v = max(self.activity.values(), default=1)
         p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         days_abbr = {0:"Lun",1:"Mar",2:"Mer",3:"Jeu",4:"Ven",5:"Sam",6:"Dim"}
@@ -3953,6 +4405,7 @@ class StatsWidget(QWidget):
         # ═════ ONGLET 1 : VUE D'ENSEMBLE ═════
         mastered = sum(c for l,c in stats["by_level"] if l==5)
         new_w    = sum(c for l,c in stats["by_level"] if l==0)
+        streak = db.get_current_streak()
         kpi_row  = QHBoxLayout()
         for val, label, color in [
             (total,    "Total",      ACCENT),
@@ -3960,6 +4413,7 @@ class StatsWidget(QWidget):
             (mastered, "Maîtrisés", GREEN),
             (focus_c,  "⭐ Focus",  GOLD),
             (new_w,    "Nouveaux",  ACCENT2),
+            (f"🔥 {streak}", "Jours d'affilée", "#ff9800"),
         ]:
             c = card_frame(); cl = QVBoxLayout(c); cl.setSpacing(2)
             v_l = QLabel(str(val)); v_l.setStyleSheet(f"font-size:32px; font-weight:bold; color:{color};")
